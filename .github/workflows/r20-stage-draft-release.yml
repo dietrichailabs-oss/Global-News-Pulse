@@ -1,0 +1,96 @@
+name: Global Pulse 0.1.1 — stage source assets in draft release only
+
+on:
+  push:
+    branches: [release-prep/r20-stage-draft-20261128]
+    paths: ['.github/workflows/r20-stage-draft-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: global-pulse-0.1.1-draft-release
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && github.ref == 'refs/heads/release-prep/r20-stage-draft-20261128'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dietrichailabs-oss/Global-News-Pulse
+      TARGET: 2a83254e5543e19e38c9dd5429b40ee96ae5cfad
+      RUNTIME: d4ff8fb70b1dc8ae41b14f23ad519ca04450679a
+      TAG: v0.1.1
+      SOURCE_RUN: '46079156004'
+    steps:
+      - name: Refuse any existing release or tag before staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/existing-releases.txt"
+          gh api --paginate "repos/$GH_REPO/tags?per_page=100" --jq '.[].name' > "$RUNNER_TEMP/existing-tags.txt"
+          if grep -Fxq "$TAG" "$RUNNER_TEMP/existing-releases.txt" || grep -Fxq "$TAG" "$RUNNER_TEMP/existing-tags.txt"; then
+            echo 'Existing release or tag; stop for manual reconciliation. No overwrite.'
+            exit 1
+          fi
+      - name: Retrieve and hash the three already verified source archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gp-source-input" "$RUNNER_TEMP/gp-source-assets"
+          while IFS='|' read -r key filename size sha; do
+            dir="$RUNNER_TEMP/gp-source-input/$key"
+            gh run download "$SOURCE_RUN" --repo "$GH_REPO" --name "GlobalPulse-R20-HELD-SOURCE-$key-$RUNTIME" --dir "$dir"
+            mapfile -d '' -t matches < <(find "$dir" -type f -name "$filename" -print0)
+            test "${#matches[@]}" -eq 1
+            file="${matches[0]}"
+            test "$(stat -c %s "$file")" = "$size"
+            printf '%s  %s\n' "$sha" "$file" | sha256sum --check --strict
+            cp -- "$file" "$RUNNER_TEMP/gp-source-assets/$filename"
+            printf '%s  %s\n' "$sha" "$filename" >> "$RUNNER_TEMP/gp-source-assets/SHA256SUMS.txt"
+          done <<'PINS'
+          qt-core|qt-everywhere-src-6.12.0.zip|604643023|a72e89c33726d742e67edf494abf7b625eaffc756673221c9823322ecd1a32d1
+          pyside|pyside-setup-everywhere-src-6.12.0.zip|23393479|15b25c9e06f3acb8930c318192f3c20aee162f4b8d01bf4b4c60193c924cd847
+          webengine-pdf|qtwebengine-everywhere-src-6.140.0-rc.tar.xz|580351144|61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621
+          PINS
+          (cd "$RUNNER_TEMP/gp-source-assets" && sha256sum --check --strict SHA256SUMS.txt)
+      - name: Create unpublished draft and attach source archives only
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/gp-draft-notes.md" <<'NOTES'
+          **DRAFT — NOT READY TO PUBLISH.** Owner has authorized launch. Actual signed installer upload, final physical installation evidence, scoped Security/Compliance disposition, notice delivery and public source availability remain to be recorded. Do not publish this incomplete draft.
+
+          Global Pulse 0.1.1 / E2 — free Windows x64 public-source news and event monitoring workstation, map/feed, saved situations, alerts, Daily and Weekly intelligence briefs, radio and curated WebSDR, still imagery and optional live cameras. Provider availability varies. YouTube and KiwiSDR are not included. This is informational, not an emergency warning service.
+
+          Original authorized application code: MIT. Third-party terms remain applicable. Runtime source: d4ff8fb70b1dc8ae41b14f23ad519ca04450679a. Release documentation/source target: 2a83254e5543e19e38c9dd5429b40ee96ae5cfad.
+
+          Verified intended signed EXE SHA256: 93f04537f570e95af1d265e21165ca018844178deba4070352aec3e4393730ed. Self-signed, not trusted by default Windows policy; no trusted timestamp. Installer not uploaded by this workflow.
+
+          Three exact corresponding-source archives are staged separately with checksums. Applicable [source and replacement instructions](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/2a83254e5543e19e38c9dd5429b40ee96ae5cfad/packaging/licenses/qt-webengine-pdf/SOURCE-AND-REPLACEMENT.md) and [Qt compliance record](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/2a83254e5543e19e38c9dd5429b40ee96ae5cfad/packaging/licenses/QT-6.12.0-OPEN-SOURCE-COMPLIANCE.json) apply. Draft asset access is not public corresponding-source availability. Maintain verified public access at distribution.
+
+          No product rebuild or signing. The final installer archive must contain just GlobalPulse-Setup.exe and README.txt, and must retain the exact signed EXE. Final ZIP/README hash and actual public source URLs must be reviewed before binary distribution.
+          NOTES
+          # Recheck immediately before the write. Never overwrite an existing release.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/existing-releases.txt"
+          gh api --paginate "repos/$GH_REPO/tags?per_page=100" --jq '.[].name' > "$RUNNER_TEMP/existing-tags.txt"
+          if grep -Fxq "$TAG" "$RUNNER_TEMP/existing-releases.txt" || grep -Fxq "$TAG" "$RUNNER_TEMP/existing-tags.txt"; then exit 1; fi
+          gh release create "$TAG" --repo "$GH_REPO" --draft --target "$TARGET" --title 'Global Pulse 0.1.1 / E2' --notes-file "$RUNNER_TEMP/gp-draft-notes.md"
+          test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq '.isDraft')" = true
+          gh release upload "$TAG" "$RUNNER_TEMP/gp-source-assets/"* --repo "$GH_REPO"
+      - name: Verify exact draft source asset readback; no publishing action
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq '.isDraft')" = true
+          mkdir "$RUNNER_TEMP/gp-source-readback"
+          gh release download "$TAG" --repo "$GH_REPO" --dir "$RUNNER_TEMP/gp-source-readback" --pattern 'qt-everywhere-src-6.12.0.zip' --pattern 'pyside-setup-everywhere-src-6.12.0.zip' --pattern 'qtwebengine-everywhere-src-6.140.0-rc.tar.xz' --pattern SHA256SUMS.txt
+          cmp "$RUNNER_TEMP/gp-source-assets/SHA256SUMS.txt" "$RUNNER_TEMP/gp-source-readback/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP/gp-source-readback" && sha256sum --check --strict SHA256SUMS.txt)
+          test "$(find "$RUNNER_TEMP/gp-source-readback" -maxdepth 1 -type f | wc -l)" -eq 4
+          gh release view "$TAG" --repo "$GH_REPO" --json url,isDraft,tagName,targetCommitish,assets
+          echo 'Draft source custody staged. No installer, public release, or public source-availability claim.'
