@@ -119,14 +119,16 @@ The Windows data directory is `%LOCALAPPDATA%\DietrichAILabs\GlobalPulse`. Exit 
 
 ## License and corresponding source
 
+**[Corresponding-source downloads](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/tag/v0.1.1-source)** — separate from the Windows installer.
+
 The [MIT License](LICENSE) covers original Global Pulse code and documentation that Dietrich AI Labs has authority to license. Third-party libraries, SDK components, datasets, feeds, publisher content and media retain their own terms and notices.
 
 The following separate archives correspond to the Qt/PySide components of the 0.1.1 Windows distribution. They are supplied without charge alongside the application download:
 
-- [Qt 6.12.0 source](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/qt-everywhere-src-6.12.0.zip)
-- [PySide 6.12.0 source](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/pyside-setup-everywhere-src-6.12.0.zip)
-- [Qt WebEngine / PDF 6.140.0-rc source](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/qtwebengine-everywhere-src-6.140.0-rc.tar.xz)
-- [Corresponding-source checksums](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/SHA256SUMS.txt)
+- [Qt 6.12.0 source](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1-source/qt-everywhere-src-6.12.0.zip)
+- [PySide 6.12.0 source](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1-source/pyside-setup-everywhere-src-6.12.0.zip)
+- [Qt WebEngine / PDF 6.140.0-rc source](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1-source/qtwebengine-everywhere-src-6.140.0-rc.tar.xz)
+- [Corresponding-source checksums](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1-source/SHA256SUMS.txt)
 - [Source identities, licenses and replacement instructions](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/v0.1.1/packaging/licenses/qt-webengine-pdf/SOURCE-AND-REPLACEMENT.md) • [Qt compliance record](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/v0.1.1/packaging/licenses/QT-6.12.0-OPEN-SOURCE-COMPLIANCE.json)
 
 If an archive or required notice is unavailable, please report the issue to the distributor via GitHub Issues.
