@@ -20,7 +20,7 @@ change trust policy, or supersede the independent QA verdict.
 
 ## A. Preserve actual source archives now, independent of the installer test
 
-All three artifacts in Windows run 46079156004 were checked as available on
+All three artifacts in Ubuntu source-offer staging run 46079156004 were checked as available on
 2026-11-28; the original Actions staging links expire December 27, 2026.
 Download these exact, already verified source archives to a durable
 owner-controlled release custody directory. The following is a local
