@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="500" viewBox="0 0 1280 500" role="img" aria-labelledby="title desc">
+  <title id="title">Global Pulse — Dietrich AI Labs</title>
+  <desc id="desc">Dark navy and teal banner with a stylized radar globe, large Global Pulse title, and the tagline See the world. Follow the story. Illustrative graphics, not live data.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#06101f"/><stop offset=".58" stop-color="#0a2036"/><stop offset="1" stop-color="#071826"/></linearGradient>
+    <radialGradient id="glow" cx=".77" cy=".49" r=".58"><stop stop-color="#0b818e" stop-opacity=".37"/><stop offset="1" stop-color="#0b818e" stop-opacity="0"/></radialGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#37c8ff"/><stop offset="1" stop-color="#46edc1"/></linearGradient>
+    <radialGradient id="orb" cx=".35" cy=".28" r=".85"><stop stop-color="#174965"/><stop offset="1" stop-color="#071c30"/></radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#6fa9cf" stroke-opacity=".09"/></pattern>
+    <clipPath id="globe"><circle cx="0" cy="0" r="157"/></clipPath>
+    <clipPath id="frame"><rect width="1280" height="500" rx="28"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="500" fill="url(#bg)"/>
+    <rect width="1280" height="500" fill="url(#glow)"/>
+    <rect width="1280" height="500" fill="url(#grid)"/>
+    <path d="M-90 484C178 312 424 487 700 298S1105 267 1350 98" stroke="#2b9bd6" stroke-width="2" fill="none" opacity=".16"/>
+    <path d="M-80 540C237 340 468 514 753 350S1120 310 1370 220" stroke="#48d7b9" stroke-width="2" fill="none" opacity=".12"/>
+    <g transform="translate(1001 250)">
+      <circle r="222" fill="none" stroke="#23526b" stroke-width="1.5" stroke-dasharray="3 10"/>
+      <circle r="190" fill="none" stroke="#2c7e92" stroke-width="1.5" opacity=".7"/>
+      <path d="M-190 0A190 190 0 0 1 0-190M190 0A190 190 0 0 1 0 190" fill="none" stroke="#50e4ce" stroke-width="3" stroke-linecap="round"/>
+      <circle r="157" fill="url(#orb)" stroke="#49d8e6" stroke-width="2"/>
+      <g clip-path="url(#globe)">
+        <g fill="none" stroke="#57b9c7" stroke-width="1.5" opacity=".38">
+          <ellipse rx="113" ry="157"/><ellipse rx="54" ry="157"/>
+          <ellipse rx="157" ry="106"/><ellipse rx="157" ry="54"/>
+          <path d="M-157 0H157M0-157V157"/>
+        </g>
+        <g fill="#267b8d" stroke="#75e2dc" stroke-width="1.6" stroke-linejoin="round" opacity=".82">
+          <path d="M-153-80L-135-105-108-113-87-128-59-121-42-104-19-101-16-82-35-67-45-46-67-42-73-20-91-13-107-29-112-49-140-53Z"/>
+          <path d="M-77-11L-49-5-35 11-18 22-24 48-39 69-42 89-63 123-81 115-78 81-97 52-96 27-90 3Z"/>
+          <path d="M-6-139L24-143 41-126 25-106 2-109-12-125Z"/>
+          <path d="M12-75L30-92 53-91 69-109 99-104 120-85 151-83 161-58 139-45 119-47 107-23 88-18 74-41 57-37 44-54 25-50 15-58Z"/>
+          <path d="M32-44L59-34 76-17 64 13 48 40 31 65 14 54 3 27-12 9-7-21 10-32Z"/>
+          <path d="M85 67L112 50 134 61 146 82 134 102 109 104 85 88Z"/>
+          <path d="M78 25L86 28 92 39 85 48 75 37Z"/>
+        </g>
+        <path d="M0 0L153-35A157 157 0 0 1 122 99Z" fill="#46edc1" opacity=".10"/>
+        <path d="M0 0L122 99" stroke="#52f0c8" stroke-width="2.5" opacity=".8"/>
+        <g stroke="#83f3e1" stroke-width="2" fill="none">
+          <circle cx="-90" cy="-47" r="12" opacity=".55"/><circle cx="35" cy="-63" r="14" opacity=".55"/>
+          <circle cx="97" cy="-44" r="12" opacity=".55"/><circle cx="112" cy="79" r="13" opacity=".55"/>
+        </g>
+        <g fill="#baffed"><circle cx="-90" cy="-47" r="4.5"/><circle cx="35" cy="-63" r="4.5"/><circle cx="97" cy="-44" r="4.5"/><circle cx="112" cy="79" r="4.5"/></g>
+      </g>
+      <g stroke="#6ccedc" stroke-width="2" opacity=".8"><path d="M0-211V-198M211 0H198M0 211V198M-211 0H-198"/></g>
+      <circle r="7" fill="#d8fff6"/><circle r="17" stroke="#75f0d4" fill="none" opacity=".45"/>
+    </g>
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <g transform="translate(70 52)">
+        <circle cx="22" cy="22" r="20" stroke="#54e7d1" stroke-width="2.5" fill="#0a2938"/>
+        <circle cx="22" cy="22" r="11" stroke="#57bdd2" stroke-width="1.5" fill="none"/>
+        <path d="M22 22L37 9" stroke="#9af8e5" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="22" cy="22" r="4" fill="#9af8e5"/>
+        <text x="56" y="33" font-size="30" font-weight="700" letter-spacing="2.4" fill="#a4dfeb">DIETRICH AI LABS</text>
+      </g>
+      <text x="67" y="212" font-size="104" font-weight="800" letter-spacing="-2.3" fill="#f5fbff">GLOBAL</text>
+      <text x="65" y="322" font-size="120" font-weight="800" letter-spacing="2" fill="url(#accent)">PULSE</text>
+      <rect x="72" y="354" width="160" height="5" rx="2.5" fill="url(#accent)"/>
+      <text x="71" y="414" font-size="40" font-weight="650" fill="#e0f5fb">See the world. Follow the story.</text>
+      <text x="73" y="455" font-size="27" font-weight="500" fill="#9fc1d6">Global intelligence • Windows desktop</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="1278" height="498" rx="27" fill="none" stroke="#22465c" stroke-width="2"/>
+</svg>
