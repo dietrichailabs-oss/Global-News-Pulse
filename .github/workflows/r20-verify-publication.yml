@@ -72,9 +72,13 @@ jobs:
           set -euo pipefail
           gh api "repos/$GH_REPO/releases/$RELEASE_ID" > "$RUNNER_TEMP/gp-release-current.json"
           # Stop if someone has edited the release or changed assets since the readback began.
-          for key in '.body' '.draft' '.tag_name' '.target_commitish' '.assets'; do
+          for key in '.body' '.draft' '.tag_name' '.target_commitish' '[.assets[]|{id,name,size,digest,state,browser_download_url}]|sort_by(.id)'; do
             diff -q <(jq -cS "$key" "$RUNNER_TEMP/gp-release-before.json") <(jq -cS "$key" "$RUNNER_TEMP/gp-release-current.json") || exit 1
           done
+          if jq -e '.body | contains("Early public release (November 28, 2026)") and contains("all published assets passed unauthenticated byte/hash verification")' "$RUNNER_TEMP/gp-release-current.json" >/dev/null; then
+            echo 'Verified assets; publication notes already corrected. No edit.'
+            exit 0
+          fi
           jq -e '.body | startswith("**DRAFT — NOT READY TO PUBLISH.**")' "$RUNNER_TEMP/gp-release-current.json" >/dev/null
           cat > "$RUNNER_TEMP/gp-release-notes.md" <<'NOTES'
           # Global Pulse 0.1.1 / E2
