@@ -8,10 +8,14 @@ Ubuntu 24.04 x86_64, ordinary unprivileged graphical desktop session. Build a fr
 
 The application already uses XDG_DATA_HOME/global-pulse (default ~/.local/share/global-pulse) outside its installed files. The Debian package provides /usr/bin/global-pulse and an application-menu entry; no services, login tasks, maintainer scripts, privileged application execution, system trust changes, or removal of user data.
 
+## Linux desktop notifications — next candidate
+
+The Linux adapter uses the existing Qt tray and desktop notification service, with explicit opt-in, monitoring/quiet/mute checks, bounded duplicate suppression, and a five-second submission interval. The desktop may not support tray notifications: in that case alerts stay in local history. Qt notification requests do not prove visible delivery. A notification click only reopens the dashboard; per-notification event activation and cold activation are not available through this backend. No new network connection, subprocess or Microsoft component terms are used. Already submitted notifications can remain in desktop history after opt-out. Native visual notification delivery remains to be tested on an ordinary Linux desktop. The first frozen Linux package remains a separate candidate with no Linux notification adapter.
+
 ## Platform boundaries
 
 - Core monitor, source-linked news, saved situations, archive, economic observations, briefs, radio, WebSDR, snapshots and optional local translation use the existing source and pinned cross-platform Python/Qt dependencies. Actual live provider, audio and translation-model acceptance is separate from offline tests.
-- Native Windows notifications and the Windows WebView2 live camera helper are not bundled. Internal alert history remains available. For manual live cameras use the existing original Source link in an external browser. Linux desktop notification and native live camera integration need separate, reviewed implementation and testing; do not advertise feature parity.
+- Native Windows notifications and the Windows WebView2 live camera helper are not bundled. The separate Linux notification-adapter candidate provides tray-backed requests where supported; internal alert history remains available. For manual live cameras use the existing original Source link in an external browser. Linux desktop notification and native live camera integration need separate, reviewed implementation and testing; do not advertise feature parity.
 - Do not set Chromium no-sandbox, disable the Qt WebEngine sandbox, or run the GUI as root.
 - Linux-native Qt library versions, LGPL replacement/install paths, notices, source correspondence and actual SBOM must receive platform-specific independent review; Windows PE comparisons are not Linux evidence. The existing source archives are useful inputs, not proof of the Linux binary's exact correspondence. Keep candidate files held until QA/security/compliance and Linux owner acceptance.
 

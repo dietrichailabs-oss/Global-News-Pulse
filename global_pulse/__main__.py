@@ -24,9 +24,11 @@ def data_directory():
     return Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "global-pulse"
 
 
-def _native_status_visible(status, enabled):
+def _native_status_visible(status, enabled, *, linux=False):
     """A late helper ready/exit signal cannot claim pop-ups are ON after opt-out."""
     if enabled is not True:
+        if linux:
+            return "Linux desktop notifications off · alerts remain in Pulse history"
         return "Windows pop-up notifications off · alerts remain in Pulse history"
     return str(status)
 
@@ -560,12 +562,16 @@ def main(argv=None):
     def native_allowed():
         return controller.monitoring and controller.get_setting("notifications_enabled", False) and not in_quiet_hours({key: controller.get_setting(key, default) for key, default in [("quiet_enabled",False),("quiet_start","22:00"),("quiet_end","07:00")]})
 
-    notifier = NativeNotifications(enabled=not args.demo, predicate=native_allowed)
+    if sys.platform == "linux":
+        from .linux_notifications import LinuxNotifications
+        notifier = LinuxNotifications(enabled=not args.demo, predicate=native_allowed)
+    else:
+        notifier = NativeNotifications(enabled=not args.demo, predicate=native_allowed)
     controller.native_alert.connect(notifier.notify)
     def notification_status_only(status):
         if not controller._closed:
             controller.notification_status = _native_status_visible(
-                status, controller.get_setting("notifications_enabled", False)
+                status, controller.get_setting("notifications_enabled", False), linux=sys.platform == "linux"
             )
             controller.notification_changed.emit()
 
@@ -592,6 +598,8 @@ def main(argv=None):
     instance.activated.connect(activate)
     notifier.activated.connect(activate)
     tray = QSystemTrayIcon(pulse_icon(), app)
+    if sys.platform == "linux":
+        notifier.attach_tray(tray)
     tray.setToolTip("Global Pulse · monitoring paused")
     menu = QMenu()
     menu.addAction("Open Global Pulse", lambda: activate())
@@ -618,7 +626,10 @@ def main(argv=None):
             notifier.disable_nonblocking()
             return
         if args.demo:
-            notifier.status_changed.emit("Synthetic review · Windows notifications disabled")
+            notifier.status_changed.emit("Synthetic review · desktop notifications disabled" if sys.platform == "linux" else "Synthetic review · Windows notifications disabled")
+            return
+        if sys.platform == "linux":
+            notifier.start()
             return
         from .distribution_terms import accept_windows_sdk_terms
         if accept_windows_sdk_terms(controller, window):
@@ -910,7 +921,8 @@ def main(argv=None):
                 apply_native_preference(True)
             else:
                 notifier.status_changed.emit(
-                    "Windows pop-up notifications off · enable in Settings"
+                    "Linux desktop notifications off · enable in Settings" if sys.platform == "linux"
+                    else "Windows pop-up notifications off · enable in Settings"
                 )
             if args.no_start:
                 return

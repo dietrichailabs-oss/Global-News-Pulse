@@ -1021,7 +1021,7 @@ class MainWindow(SituationActions, QMainWindow):
         form.addRow(label("Provider minimums and retry delays take precedence.","Muted",True))
         self.setting_retention=QSpinBox();self.setting_retention.setRange(1,3650);self.setting_retention.setValue(int(self.controller.get_setting("retention_days",365)));self.setting_retention.setSuffix(" days");form.addRow("Local retention",self.setting_retention)
         self.setting_close=QCheckBox("Keep monitoring in the tray when X is clicked");self.setting_close.setChecked(bool(self.controller.get_setting("close_to_tray",True)));form.addRow(self.setting_close)
-        self.setting_notify=QCheckBox("Enable Windows pop-up notifications (off by default)");self.setting_notify.setChecked(bool(self.controller.get_setting("notifications_enabled",False)));form.addRow(self.setting_notify)
+        self.setting_notify=QCheckBox("Enable Linux desktop notifications (off by default)" if sys.platform == "linux" else "Enable Windows pop-up notifications (off by default)");self.setting_notify.setChecked(bool(self.controller.get_setting("notifications_enabled",False)));form.addRow(self.setting_notify)
         form.addRow(label("Alerts remain searchable inside Pulse when pop-ups are off. Turn them on here only if you want desktop notifications.","Muted",True))
         self.setting_threshold=QComboBox()
         for severity in ("unassessed","informational","moderate","high","critical"):self.setting_threshold.addItem(severity.title(),severity)
