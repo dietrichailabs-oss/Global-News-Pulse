@@ -76,3 +76,22 @@ package or establish playback for all three cameras. Use the current build
 receipts and the focused checks in `docs/PRIVATE_TEST_GUIDE.md`.
 
 See `docs/PUBLIC_MIGRATION.md` for the migration boundary.
+
+## Application license and distribution
+
+Dietrich AI Labs' original Global Pulse application code and associated
+documentation that Dietrich AI Labs has authority to license are provided under
+the [MIT License](LICENSE). The MIT grant does not relicense third-party code,
+libraries, SDK components, datasets, publisher content, feeds, or provider
+players. Their respective terms, notices, permissions, and source-access
+requirements continue to apply. Application source licensing is distinct from
+the conditions governing collection or redistribution of third-party content.
+
+The release-preparation documentation is based on frozen tested application
+source `d4ff8fb70b1dc8ae41b14f23ad519ca04450679a` (version 0.1.1 / E2).
+The documentation does not itself establish that a new binary was built,
+signed, or published. See [local signing and release handoff](docs/RELEASE_SIGNING_HANDOFF.md).
+A self-signed Authenticode signature does not confer public Windows trust or
+guarantee the absence of SmartScreen warnings. Verify the published exact
+download hashes and do not bypass Windows security protections.
+
