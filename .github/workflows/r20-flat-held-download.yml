@@ -1,0 +1,84 @@
+name: R20 flat installer download - held unsigned reference
+on:
+  push:
+    branches: [release-prep/r20-flat-download-d4ff8fb-20261128]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Retrieve original verified clean EXE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "dietrichailabs-oss/Global-News-Pulse"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15236352273/zip" -o original.zip
+          printf '%s  original.zip\n' 'f5b6dc01cec57d3bf29c356a41af05ea6df2d37810c1019878cb3479e3229aaf' | sha256sum --check
+          python - <<'PY'
+          import hashlib, zipfile, shutil
+          with zipfile.ZipFile("original.zip") as z:
+              assert len(z.namelist()) == 1
+              name=z.namelist()[0]
+              assert name.lower().endswith(".exe") and z.getinfo(name).file_size==250093699
+              with z.open(name) as f, open("unsigned.exe","xb") as out:
+                  shutil.copyfileobj(f,out)
+          PY
+          python scripts/prepare_release_download.py --unsigned unsigned.exe --stage flat-download
+      - name: Upload raw EXE and README directly - one archive only
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: GlobalPulse-0.1.1-Windows-x64-HELD-UNSIGNED
+          path: flat-download/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+  readback:
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify actual download has exactly the two top-level files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.stage.outputs.artifact_id }}
+          SHA: ${{ needs.stage.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "dietrichailabs-oss/Global-News-Pulse"
+          [[ "$ID" =~ ^[0-9]+$ ]]
+          [[ "$SHA" =~ ^[0-9a-f]{64}$ ]]
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ID/zip" -o flat.zip
+          printf '%s  flat.zip\n' "$SHA" | sha256sum --check
+          python - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("flat.zip") as z:
+              assert len(z.namelist())==2 and set(z.namelist())=={"GlobalPulse-Setup.exe","README.txt"}
+              assert z.getinfo("GlobalPulse-Setup.exe").file_size==250093699
+              with z.open("GlobalPulse-Setup.exe") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()=="d3d07db8479b8ffcb458e3ed600499331c76259d1519578f9a9107157b3e773f"
+              readme=z.read("README.txt").decode("utf-8")
+              assert Path("LICENSE").read_text(encoding="utf-8").strip() in readme
+              assert "d3d07db8479b8ffcb458e3ed600499331c76259d1519578f9a9107157b3e773f" in readme
+              assert "Unsigned held validation copy" in readme
+              assert all(token not in readme for token in ("@INSTALLER_BYTES@","@INSTALLER_SHA256@","@SIGNATURE_STATUS@","@MIT_LICENSE@"))
+              print("FLAT_DOWNLOAD_READBACK_PASS",z.namelist(),flush=True)
+          PY
+          echo "FLAT_ARTIFACT_ID=$ID"
+          echo 'Held unsigned packaging reference only; no signing, installer execution, rebuild or release.'
