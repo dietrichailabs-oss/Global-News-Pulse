@@ -1,0 +1,179 @@
+name: Separate verified Qt corresponding-source downloads
+on:
+  push:
+    branches: [release-prep/v0.1.1-separate-source-downloads]
+    paths: ['.github/workflows/separate-v011-source-downloads.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: globalpulse-v011-source-relocation
+  cancel-in-progress: false
+jobs:
+  relocate:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && github.ref == 'refs/heads/release-prep/v0.1.1-separate-source-downloads'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dietrichailabs-oss/Global-News-Pulse
+    steps:
+      - name: Stage exact source assets, verify public access, update links, then remove duplicates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib, subprocess, tempfile
+          repo = os.environ["GH_REPO"]
+          api = f"repos/{repo}"
+          host = f"https://github.com/{repo}"
+          windows_tag = "v0.1.1"
+          source_tag = "v0.1.1-source"
+          release_id = 461666439
+          target = "2a83254e5543e19e38c9dd5429b40ee96ae5cfad"
+          installer = ("GlobalPulse-0.1.1-E2-Windows-x64-SelfSigned.zip", 805161809, 249427400, "7934833da53c8772162612b76b79c6be676a726e1360f2b708f3db8f10f6f273")
+          sources = [
+              ("qt-everywhere-src-6.12.0.zip", 805087117, 604643023, "a72e89c33726d742e67edf494abf7b625eaffc756673221c9823322ecd1a32d1"),
+              ("pyside-setup-everywhere-src-6.12.0.zip", 805087129, 23393479, "15b25c9e06f3acb8930c318192f3c20aee162f4b8d01bf4b4c60193c924cd847"),
+              ("qtwebengine-everywhere-src-6.140.0-rc.tar.xz", 805087126, 580351144, "61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621"),
+              ("SHA256SUMS.txt", 805087130, 311, "595847eecf2ec0e53e91dafbfa4e335ce9b4a00152435790d63b79e0b25510a1"),
+          ]
+          def gh(*args):
+              return subprocess.check_output(["gh", *args], text=True)
+          def get(path):
+              return json.loads(gh("api", f"{api}/{path}"))
+          def write(method, path, payload):
+              result = subprocess.run(["gh", "api", "--method", method, f"{api}/{path}", "--input", "-"],
+                                      input=json.dumps(payload), text=True, capture_output=True, check=True)
+              return json.loads(result.stdout) if result.stdout else None
+          def byname(release):
+              rows = release["assets"]
+              assert len(rows) == len({row["name"] for row in rows})
+              return {row["name"]:row for row in rows}
+          def check_asset(row, pin, tag, old=False):
+              name, ident, length, digest = pin
+              assert row["name"] == name and row["size"] == length and row["digest"] == "sha256:" + digest
+              assert row["state"] == "uploaded"
+              assert row["browser_download_url"] == f"{host}/releases/download/{tag}/{name}"
+              if old:
+                  assert row["id"] == ident
+          def download(tag, pin, dest):
+              name, _, size, digest = pin
+              env = {k:v for k,v in os.environ.items() if k not in ("GH_TOKEN","GITHUB_TOKEN")}
+              subprocess.run(["curl","--disable","--fail","--location","--silent","--show-error","--retry","2",
+                  "--max-time","600","--proto","=https","--proto-redir","=https","--output",str(dest),
+                  f"{host}/releases/download/{tag}/{name}"],env=env,check=True)
+              assert dest.stat().st_size == size
+              with dest.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest() == digest
+              print(f"PUBLIC SHA256 PASS {tag}/{name}",flush=True)
+          def current_windows():
+              r = get(f"releases/{release_id}")
+              assert r["tag_name"] == windows_tag and not r["draft"] and not r.get("immutable",False)
+              assert get(f"git/ref/tags/{windows_tag}")["object"]["sha"] == target
+              a = byname(r)
+              check_asset(a[installer[0]],installer,windows_tag,True)
+              assert set(a) <= {x[0] for x in [installer,*sources]}
+              for pin in sources:
+                  if pin[0] in a:
+                      check_asset(a[pin[0]],pin,windows_tag,True)
+              return r
+          old = current_windows()
+          assert get("releases/latest")["id"] == release_id
+          existing = [r for r in get("releases?per_page=100") if r["tag_name"] == source_tag]
+          assert len(existing) <= 1
+          with tempfile.TemporaryDirectory(prefix="globalpulse-source-relocation-") as tmp:
+              root = pathlib.Path(tmp)
+              if existing:
+                  src = existing[0]
+                  assert src["target_commitish"] == target
+                  assert src["name"] == "Global Pulse 0.1.1 — Corresponding source archives"
+                  assert set(byname(src)) <= {x[0] for x in sources}
+              else:
+                  assert set(byname(old)) == {x[0] for x in [installer,*sources]}
+                  for pin in sources:
+                      download(windows_tag,pin,root/pin[0])
+                  notes = (
+                      "Corresponding source for the Qt/PySide components distributed with Global Pulse 0.1.1. "
+                      "These archives are provided without charge; they are not needed to install Global Pulse.\n\n"
+                      f"**[Windows installer and release notes]({host}/releases/tag/{windows_tag})**\n\n"
+                      "Preserve these archives for the duration of distribution. The exact source archives and checksums "
+                      "are attached below. Original application code remains under MIT; third-party licenses apply.\n\n"
+                      f"[Source and library replacement instructions]({host}/blob/{windows_tag}/packaging/licenses/qt-webengine-pdf/SOURCE-AND-REPLACEMENT.md) · "
+                      f"[Qt compliance record]({host}/blob/{windows_tag}/packaging/licenses/QT-6.12.0-OPEN-SOURCE-COMPLIANCE.json)\n"
+                  )
+                  src = write("POST","releases",{"tag_name":source_tag,"target_commitish":target,
+                      "name":"Global Pulse 0.1.1 — Corresponding source archives","body":notes,
+                      "draft":True,"prerelease":False,"make_latest":"false"})
+              # Complete an interrupted draft safely, never clobber an existing asset.
+              if src["draft"]:
+                  for pin in sources:
+                      if pin[0] not in byname(src):
+                          if not (root/pin[0]).exists():
+                              download(windows_tag,pin,root/pin[0])
+                          gh("release","upload",source_tag,str(root/pin[0]),"--repo",repo)
+                          src = get(f"releases/{src['id']}")
+                      check_asset(byname(src)[pin[0]],pin,source_tag)
+                  assert set(byname(src)) == {x[0] for x in sources}
+                  src = write("PATCH",f"releases/{src['id']}",{"draft":False,"make_latest":"false"})
+              assert not src["draft"]
+              assert get(f"git/ref/tags/{source_tag}")["object"]["sha"] == target
+              assert get("releases/latest")["id"] == release_id
+              src = get(f"releases/{src['id']}")
+              assert set(byname(src)) == {x[0] for x in sources}
+              # This is the hard deletion gate: all four replacement assets must be
+              # independently downloadable without credentials and match original bytes.
+              for pin in sources:
+                  check_asset(byname(src)[pin[0]],pin,source_tag)
+                  download(source_tag,pin,root/("verified-"+pin[0]))
+              old = current_windows()
+              def redirect(text):
+                  for name,_,_,_ in sources:
+                      text = text.replace(f"{host}/releases/download/{windows_tag}/{name}",
+                                          f"{host}/releases/download/{source_tag}/{name}")
+                  return text
+              readme = get("contents/README.md?ref=main")
+              assert readme["encoding"] == "base64"
+              current = base64.b64decode(readme["content"]).decode("utf-8")
+              updated = redirect(current)
+              heading = "## License and corresponding source"
+              assert heading in updated
+              reference = f"**[Corresponding-source downloads]({host}/releases/tag/{source_tag})** — separate from the Windows installer."
+              if reference not in updated:
+                  updated = updated.replace(heading,heading+"\n\n"+reference,1)
+              for name,_,_,_ in sources:
+                  assert f"{host}/releases/download/{source_tag}/{name}" in updated
+                  assert f"{host}/releases/download/{windows_tag}/{name}" not in updated
+              if updated != current:
+                  write("PUT","contents/README.md",{"message":"Link verified separate Qt corresponding-source downloads",
+                       "branch":"main","sha":readme["sha"],"content":base64.b64encode(updated.encode()).decode()})
+              reread = base64.b64decode(get("contents/README.md?ref=main")["content"]).decode("utf-8")
+              assert reread == updated
+              body = redirect(old["body"])
+              source_ref = f"**[All corresponding-source downloads]({host}/releases/tag/{source_tag})**"
+              if source_ref not in body:
+                  marker = "**Corresponding-source archives for Qt/PySide**"
+                  assert marker in body
+                  body = body.replace(marker,source_ref+"\n\n"+marker,1)
+              for name,_,_,_ in sources:
+                  assert f"{host}/releases/download/{source_tag}/{name}" in body
+                  assert f"{host}/releases/download/{windows_tag}/{name}" not in body
+              if body != old["body"]:
+                  write("PATCH",f"releases/{release_id}",{"body":body})
+              assert current_windows()["body"].replace("\r\n","\n") == body.replace("\r\n","\n")
+              # Delete only the verified duplicate original asset IDs. Never delete
+              # releases, tags, installer, or the separate corresponding-source assets.
+              for pin in sources:
+                  current = byname(current_windows())
+                  if pin[0] in current:
+                      check_asset(current[pin[0]],pin,windows_tag,True)
+                      check_asset(byname(get(f"releases/{src['id']}"))[pin[0]],pin,source_tag)
+                      gh("api","--method","DELETE",f"{api}/releases/assets/{pin[1]}")
+                      print("Removed duplicate Windows release asset",pin[0],flush=True)
+              final = current_windows()
+              assert set(byname(final)) == {installer[0]}
+              assert get("releases/latest")["id"] == release_id
+              assert get(f"git/ref/tags/{windows_tag}")["object"]["sha"] == target
+              print("PASS: one custom installer asset, all corresponding sources publicly verified separately, Windows tag unchanged.")
+              print(f"Source page: {host}/releases/tag/{source_tag}")
+          PY
