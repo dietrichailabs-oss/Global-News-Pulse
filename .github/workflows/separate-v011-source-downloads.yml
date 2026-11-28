@@ -44,17 +44,21 @@ jobs:
               return json.loads(gh("api", f"{api}/{path}"))
           def write(method, path, payload):
               result = subprocess.run(["gh", "api", "--method", method, f"{api}/{path}", "--input", "-"],
-                                      input=json.dumps(payload), text=True, capture_output=True, check=True)
+                                      input=json.dumps(payload), text=True, stdout=subprocess.PIPE, check=True)
               return json.loads(result.stdout) if result.stdout else None
           def byname(release):
               rows = release["assets"]
               assert len(rows) == len({row["name"] for row in rows})
               return {row["name"]:row for row in rows}
-          def check_asset(row, pin, tag, old=False):
+          def check_asset(row, pin, tag, old=False, draft=False):
               name, ident, length, digest = pin
               assert row["name"] == name and row["size"] == length and row["digest"] == "sha256:" + digest
               assert row["state"] == "uploaded"
-              assert row["browser_download_url"] == f"{host}/releases/download/{tag}/{name}"
+              if draft:
+                  # GitHub drafts expose temporary untagged asset URLs; public readback below uses the real tag.
+                  assert row["browser_download_url"].startswith(f"{host}/releases/download/untagged-") and row["browser_download_url"].endswith("/"+name)
+              else:
+                  assert row["browser_download_url"] == f"{host}/releases/download/{tag}/{name}"
               if old:
                   assert row["id"] == ident
           def download(tag, pin, dest):
@@ -113,7 +117,7 @@ jobs:
                               download(windows_tag,pin,root/pin[0])
                           gh("release","upload",source_tag,str(root/pin[0]),"--repo",repo)
                           src = get(f"releases/{src['id']}")
-                      check_asset(byname(src)[pin[0]],pin,source_tag)
+                      check_asset(byname(src)[pin[0]],pin,source_tag,draft=True)
                   assert set(byname(src)) == {x[0] for x in sources}
                   src = write("PATCH",f"releases/{src['id']}",{"draft":False,"make_latest":"false"})
               assert not src["draft"]
