@@ -74,11 +74,13 @@ def offline(monkeypatch):
     monkeypatch.setattr(QDesktopServices, "openUrl", forbidden)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     import global_pulse.live_camera as live_camera
+    import global_pulse.linux_live_camera as linux_live_camera
     import global_pulse.camera_snapshot as camera_snapshot
     FakeLiveCamera.instances = []
     FakeSnapshot.instances = []
     FakeSnapshot._images = {}
     monkeypatch.setattr(live_camera, "LiveCamera", FakeLiveCamera)
+    monkeypatch.setattr(linux_live_camera, "LinuxLiveCamera", FakeLiveCamera)
     monkeypatch.setattr(camera_snapshot, "CameraSnapshot", FakeSnapshot)
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -294,8 +295,12 @@ class _MediaTile(QFrame):
         self.stop()
         try:
             if live:
-                from .live_camera import LiveCamera
-                camera = LiveCamera(item, self)
+                if sys.platform == "linux":
+                    from .linux_live_camera import LinuxLiveCamera
+                    camera = LinuxLiveCamera(item, self)
+                else:
+                    from .live_camera import LiveCamera
+                    camera = LiveCamera(item, self)
             else:
                 from .camera_snapshot import CameraSnapshot
                 camera = CameraSnapshot(item, self)
