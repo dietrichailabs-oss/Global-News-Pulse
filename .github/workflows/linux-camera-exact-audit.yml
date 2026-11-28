@@ -1,0 +1,299 @@
+name: Global Pulse Linux — exact camera candidate audit and actual Qt browser probe
+on:
+  push:
+    branches: [eng/linux-0.1.1-live-cameras]
+    paths: ['.github/workflows/linux-camera-exact-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: gp-linux-camera-exact-audit
+  cancel-in-progress: false
+jobs:
+  retest:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && github.ref == 'refs/heads/eng/linux-0.1.1-live-cameras'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dietrichailabs-oss/Global-News-Pulse
+      PYTHONUTF8: '1'
+      PYTHONNOUSERSITE: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 34b7933bb1957fb33580b558eea7d731f70f18b3
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Verify exact original held archive and member identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          test "$(git rev-parse HEAD)" = 34b7933bb1957fb33580b558eea7d731f70f18b3
+          mkdir "$RUNNER_TEMP/gp-retest" "$RUNNER_TEMP/gp-retest-evidence"
+          gh api "repos/$GH_REPO/actions/artifacts/15280230777" > "$RUNNER_TEMP/gp-retest-evidence/original-artifact.json"
+          python - <<'PY'
+          import json,os,pathlib
+          x=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-retest-evidence/original-artifact.json").read_text())
+          assert x["id"]==15280230777 and not x["expired"]
+          assert x["size_in_bytes"]==535595406
+          assert x["digest"]=="sha256:27c99dcb6106665671652138c123e9a9252e94ba4aeb267161ae61538c13c3f5"
+          assert x["workflow_run"]["id"]==46186883918
+          assert x["workflow_run"]["head_sha"]=="34b7933bb1957fb33580b558eea7d731f70f18b3"
+          PY
+          gh api "repos/$GH_REPO/actions/artifacts/15280230777/zip" > "$RUNNER_TEMP/gp-retest/original.zip"
+          test "$(stat -c %s "$RUNNER_TEMP/gp-retest/original.zip")" = 535595406
+          echo "27c99dcb6106665671652138c123e9a9252e94ba4aeb267161ae61538c13c3f5  $RUNNER_TEMP/gp-retest/original.zip" | sha256sum --check --strict
+          python - <<'PY'
+          import hashlib,json,os,pathlib,shutil,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-retest"
+          selected={
+              "gp-linux-package/packages/GlobalPulse-0.1.1-Linux-amd64-HELD.deb",
+              "gp-linux-package/packages/GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz",
+              "gp-linux-package/packages/SHA256SUMS.txt",
+              "gp-linux-package/MANIFEST.json",
+              "gp-linux-package/PACKAGE_RECEIPT.json",
+              "gp-linux-package/LINUX_LICENSE_INVENTORY.json",
+          }
+          with zipfile.ZipFile(root/"original.zip") as z:
+              for name in selected:
+                  assert z.namelist().count(name)==1, name
+                  p=root/name
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  with z.open(name) as src,p.open("xb") as dst:
+                      shutil.copyfileobj(src,dst)
+          pkg=root/"gp-linux-package"
+          m=json.loads((pkg/"MANIFEST.json").read_text())
+          r=json.loads((pkg/"PACKAGE_RECEIPT.json").read_text())
+          assert m["source"]==r["source"]=="34b7933bb1957fb33580b558eea7d731f70f18b3"
+          assert m["manifest_excludes_self"] is True and len(m["files"])==r["files"]
+          expected={p.name for p in (pkg/"packages").iterdir()}
+          assert expected=={x["name"] for x in r["assets"]}
+          for item in r["assets"]:
+              p=pkg/"packages"/item["name"]
+              assert p.stat().st_size==item["bytes"]
+              with p.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==item["sha256"]
+              print("Original package member PASS",p.name,item["bytes"],item["sha256"])
+          ev=pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-retest-evidence"
+          for name in ("MANIFEST.json","PACKAGE_RECEIPT.json","LINUX_LICENSE_INVENTORY.json"):
+              shutil.copyfile(pkg/name,ev/name)
+          PY
+          (cd "$RUNNER_TEMP/gp-retest/gp-linux-package/packages" && sha256sum --check --strict SHA256SUMS.txt)
+      - name: Install on clean runner with no source Python app installed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          if command -v global-pulse >/dev/null; then type -a global-pulse; exit 1; fi
+          if python -m pip show global-pulse; then exit 1; fi
+          test ! -e /opt/global-pulse
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth "$RUNNER_TEMP/gp-retest/gp-linux-package/packages/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
+          python scripts/build_linux_candidate.py verify --runtime /opt/global-pulse --out "$RUNNER_TEMP/gp-retest/gp-linux-package/MANIFEST.json"
+          type -a global-pulse
+          test "$(command -v global-pulse)" = /usr/bin/global-pulse
+          test "$(env PATH=/usr/bin:/bin /bin/sh -c 'command -v global-pulse')" = /usr/bin/global-pulse
+          dpkg-query -S /usr/bin/global-pulse /usr/share/applications/global-pulse.desktop
+          test "$(dpkg-query -W -f='${Version}' global-pulse)" = 0.1.1-1
+          /usr/bin/global-pulse --version
+          test -f /usr/share/applications/global-pulse.desktop
+          grep -Fx 'Exec=global-pulse' /usr/share/applications/global-pulse.desktop
+          echo 'Exact Debian-installed files and clean PATH launcher verified.'
+      - name: Independently verify portable and inventory exact installed native libraries and notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gp-retest/portable"
+          tar -xzf "$RUNNER_TEMP/gp-retest/gp-linux-package/packages/GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz" -C "$RUNNER_TEMP/gp-retest/portable"
+          python scripts/build_linux_candidate.py verify --runtime "$RUNNER_TEMP/gp-retest/portable/GlobalPulse" --out "$RUNNER_TEMP/gp-retest/gp-linux-package/MANIFEST.json"
+          python - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path("/opt/global-pulse")
+          ev=pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-retest-evidence"
+          m=json.loads((ev/"MANIFEST.json").read_text())
+          native=[]
+          notice=[]
+          for row in m["files"]:
+              if row["type"]!="file":
+                  continue
+              p=root/row["path"]
+              with p.open("rb") as f:
+                  magic=f.read(4)
+              if magic==b"\x7fELF":
+                  native.append(row)
+              if row["path"].startswith("licenses/") or row["path"]=="LICENSE":
+                  notice.append(row)
+          inv=json.loads((ev/"LINUX_LICENSE_INVENTORY.json").read_text())
+          assert native and notice
+          report={"scope":"Exact hosted package byte/manifest audit; not legal source correspondence approval",
+                  "source":m["source"],"manifest_paths":len(m["files"]),
+                  "native_elf":native,"notice_files":notice,
+                  "missing_license_texts":inv["missing_license_texts"],
+                  "unresolved_license_metadata":inv["unresolved_license_metadata"],
+                  "linux_source_correspondence":"PENDING"}
+          (ev/"EXACT_PACKAGE_AUDIT.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("Exact native ELF inventory:",len(native),"notices:",len(notice),"manifest:",len(m["files"]))
+          print("Unresolved license texts:",inv["missing_license_texts"])
+          print("Unresolved license metadata:",inv["unresolved_license_metadata"])
+          PY
+      - name: Install hash-locked source probe dependencies, without installing application
+        run: |
+          python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
+          python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
+          test "$(command -v global-pulse)" = /usr/bin/global-pulse
+      - name: Compare exact shipped Qt ELF identities to pinned Linux wheel files
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib,importlib.metadata as md,json,os,pathlib
+          ev=pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-retest-evidence"
+          audit=json.loads((ev/"EXACT_PACKAGE_AUDIT.json").read_text())
+          expected={"pyside6","pyside6-addons","pyside6-essentials","pyside6-pdf","pyside6-webengine","shiboken6"}
+          wheel_by_name={}
+          versions={}
+          for dist in md.distributions():
+              name=dist.metadata.get("Name","").lower().replace("_","-")
+              if name not in expected:
+                  continue
+              versions[name]=dist.version
+              for entry in dist.files or []:
+                  p=pathlib.Path(dist.locate_file(entry))
+                  if not p.is_file():
+                      continue
+                  with p.open("rb") as f:
+                      if f.read(4)!=b"\x7fELF":
+                          continue
+                      f.seek(0)
+                      digest=hashlib.file_digest(f,"sha256").hexdigest()
+                  wheel_by_name.setdefault(p.name,[]).append({"distribution":name,"version":dist.version,"wheel_path":str(entry),"sha256":digest})
+          assert set(versions)==expected
+          rows=[]
+          for row in audit["native_elf"]:
+              path=pathlib.PurePosixPath(row["path"])
+              if not any(x.lower() in {"pyside6","shiboken6"} for x in path.parts):
+                  continue
+              candidates=wheel_by_name.get(path.name,[])
+              matches=[x for x in candidates if x["sha256"]==row["sha256"]]
+              rows.append({"path":row["path"],"sha256":row["sha256"],"exact_wheel_matches":matches,"same_name_candidates":candidates if not matches else []})
+          assert rows
+          result={"scope":"Frozen ELF to hash-locked Linux wheel byte comparison; does not prove upstream source relationship",
+                  "versions":versions,"exact_matches":sum(bool(x["exact_wheel_matches"]) for x in rows),
+                  "unmatched":sum(not x["exact_wheel_matches"] for x in rows),"files":rows}
+          (ev/"QT_LINUX_WHEEL_COMPARISON.json").write_text(json.dumps(result,indent=2)+"\n")
+          print("Qt/Linux ELF wheel matches",result["exact_matches"],"unmatched",result["unmatched"])
+          PY
+      - name: Real non-root Qt WebEngine offline renderer and retirement probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/gp-retest-evidence"
+          cat > "$RUNNER_TEMP/gp-retest/probe.py" <<'PY'
+          import json,os,pathlib,sys,time
+          import shiboken6
+          from PySide6.QtCore import QCoreApplication,QEvent,QUrl
+          from PySide6.QtWidgets import QApplication,QWidget,QVBoxLayout
+          from global_pulse.camera_context import camera_catalog
+          from global_pulse.linux_live_camera import LinuxLiveCamera,_session_guard,_make_browser
+          out=pathlib.Path(sys.argv[1])
+          app=QApplication([])
+          assert os.getuid()!=0 and app.platformName()=="xcb"
+          _session_guard()
+          parent=QWidget()
+          parent.resize(800,500)
+          layout=QVBoxLayout(parent)
+          parent.show()
+          row=next(r for r in camera_catalog() if r["id"]=="gpc-1770-live")
+          camera=LinuxLiveCamera(row,parent)
+          layout.addWidget(camera)
+          seen=[]
+          original=camera.policy.request_allowed
+          def traced(value,**kw):
+              verdict=original(value,**kw)
+              if "unreviewed.invalid" in value:
+                  seen.append({"kind":"request","allowed":verdict})
+              return verdict
+          camera.policy.request_allowed=traced
+          view,page,profile,interceptor=_make_browser(camera,camera.policy)
+          camera._session=(view,page,profile,interceptor)
+          camera._active=True
+          camera._layout.addWidget(view)
+          camera.message.hide()
+          assert profile.isOffTheRecord()
+          loaded=[]
+          page.loadFinished.connect(loaded.append)
+          def spin(predicate,seconds=15):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  app.processEvents()
+                  QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+                  if predicate():
+                      return
+                  time.sleep(.03)
+              raise RuntimeError("Timed out waiting for real browser evidence")
+          view.setUrl(QUrl("about:blank"))
+          spin(lambda:bool(loaded))
+          assert loaded[-1] is True
+          result=[]
+          page.runJavaScript("document.body.textContent='GLOBAL_PULSE_OFFLINE_MARKER'; document.body.textContent",result.append)
+          spin(lambda:bool(result))
+          assert result==["GLOBAL_PULSE_OFFLINE_MARKER"]
+          pid=page.renderProcessPid()
+          assert pid>0
+          proc=pathlib.Path("/proc")/str(pid)
+          status={}
+          for line in (proc/"status").read_text().splitlines():
+              if ":" in line:
+                  key,value=line.split(":",1)
+                  if key in {"Seccomp","NoNewPrivs","Uid"}:
+                      status[key]=value.strip()
+          cmd=(proc/"cmdline").read_bytes().split(b"\0")
+          assert not any(x in {b"--no-sandbox",b"--disable-setuid-sandbox",b"--disable-web-security"} for x in cmd)
+          assert status.get("Seccomp")=="2" and status.get("NoNewPrivs")=="1",status
+          # Actual subresource path through the real Qt interceptor, no live provider.
+          done=[]
+          page.runJavaScript("window.probeImg=new Image(); probeImg.src='https://unreviewed.invalid/pulse.png'; true",done.append)
+          spin(lambda:bool(seen))
+          assert all(not x["allowed"] for x in seen)
+          loaded.clear()
+          view.setUrl(QUrl("https://unreviewed.invalid/blocked"))
+          spin(lambda:bool(loaded))
+          assert loaded[-1] is False
+          destroyed=[]
+          profile.destroyed.connect(lambda *_:destroyed.append("profile"))
+          page.destroyed.connect(lambda *_:destroyed.append("page"))
+          camera.stop()
+          assert interceptor.retired and not camera.active
+          spin(lambda:"profile" in destroyed and "page" in destroyed)
+          assert destroyed.index("page")<destroyed.index("profile")
+          assert not shiboken6.isValid(profile)
+          camera.shutdown()
+          parent.close()
+          report={"status":"PASS","scope":"Exact source adapter with pinned Linux wheel Qt in isolated offline network namespace; not frozen GUI camera route or live video",
+                  "uid":os.getuid(),"platform":"xcb","renderer_pid":pid,"renderer_security":status,
+                  "offline_marker":True,"blocked_subresource":True,"blocked_top_navigation":True,
+                  "retirement":destroyed,"profile_off_record":True,"live_playback":"NOT RUN"}
+          out.write_text(json.dumps(report,indent=2)+"\n")
+          print("Actual offline Qt WebEngine renderer, policy and profile retirement PASS")
+          PY
+          # No external networking from the probe; use a fresh network namespace
+          # and immediately drop to the ordinary runner user. No host sandbox,
+          # AppArmor, sysctl, or Chromium security settings are relaxed.
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 PYTHONPATH="$PWD" QT_QPA_PLATFORM=xcb XDG_DATA_HOME="$evidence/probe-data" XDG_CONFIG_HOME="$evidence/probe-config" XDG_CACHE_HOME="$evidence/probe-cache" timeout 90 xvfb-run -a -s '-screen 0 1280x800x24' python "$RUNNER_TEMP/gp-retest/probe.py" "$evidence/ACTUAL_QT_PROBE.json" 2>&1 | tee "$evidence/ACTUAL_QT_PROBE.log"
+      - name: Upload evidence, not duplicate application packages
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: GlobalPulse-Linux-exact-34b7933-audit-and-qt-probe
+          path: |
+            ${{ runner.temp }}/gp-retest-evidence/*.json
+            ${{ runner.temp }}/gp-retest-evidence/*.log
+          if-no-files-found: warn
+          retention-days: 30
