@@ -1,0 +1,135 @@
+name: Global Pulse — verify published v0.1.1 assets and correct release notes
+
+on:
+  push:
+    branches: [release-prep/r20-verify-publication-20261128]
+    paths: ['.github/workflows/r20-verify-publication.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: global-pulse-v0.1.1-public-readback
+  cancel-in-progress: false
+
+jobs:
+  readback:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && github.ref == 'refs/heads/release-prep/r20-verify-publication-20261128'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dietrichailabs-oss/Global-News-Pulse
+      TAG: v0.1.1
+      RELEASE_ID: '461666439'
+      TARGET: 2a83254e5543e19e38c9dd5429b40ee96ae5cfad
+    steps:
+      - name: Verify published release identity and all five asset records
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" > "$RUNNER_TEMP/gp-release-before.json"
+          test "$(jq -r '.draft' "$RUNNER_TEMP/gp-release-before.json")" = false
+          test "$(jq -r '.tag_name' "$RUNNER_TEMP/gp-release-before.json")" = "$TAG"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" = "$TARGET"
+          test "$(jq '.assets|length' "$RUNNER_TEMP/gp-release-before.json")" = 5
+      - name: Download every published asset without authentication; verify bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gp-public-readback"
+          while IFS='|' read -r name size sha; do
+            test "$(jq --arg n "$name" '[.assets[]|select(.name==$n)]|length' "$RUNNER_TEMP/gp-release-before.json")" = 1
+            test "$(jq -r --arg n "$name" '.assets[]|select(.name==$n)|.digest' "$RUNNER_TEMP/gp-release-before.json")" = "sha256:$sha"
+            url="$(jq -r --arg n "$name" '.assets[]|select(.name==$n)|.browser_download_url' "$RUNNER_TEMP/gp-release-before.json")"
+            test "$url" = "https://github.com/$GH_REPO/releases/download/$TAG/$name"
+            dest="$RUNNER_TEMP/gp-public-readback/$name"
+            env -u GH_TOKEN -u GITHUB_TOKEN curl --disable --fail --location --silent --show-error --retry 2 --max-time 600 --proto '=https' --proto-redir '=https' --output "$dest" "$url"
+            test "$(stat -c %s "$dest")" = "$size"
+            printf '%s  %s\n' "$sha" "$dest" | sha256sum --check --strict
+          done <<'PINS'
+          GlobalPulse-0.1.1-E2-Windows-x64-SelfSigned.zip|249427400|7934833da53c8772162612b76b79c6be676a726e1360f2b708f3db8f10f6f273
+          qt-everywhere-src-6.12.0.zip|604643023|a72e89c33726d742e67edf494abf7b625eaffc756673221c9823322ecd1a32d1
+          pyside-setup-everywhere-src-6.12.0.zip|23393479|15b25c9e06f3acb8930c318192f3c20aee162f4b8d01bf4b4c60193c924cd847
+          qtwebengine-everywhere-src-6.140.0-rc.tar.xz|580351144|61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621
+          SHA256SUMS.txt|311|595847eecf2ec0e53e91dafbfa4e335ce9b4a00152435790d63b79e0b25510a1
+          PINS
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "gp-public-readback"
+          with zipfile.ZipFile(root / "GlobalPulse-0.1.1-E2-Windows-x64-SelfSigned.zip") as z:
+              assert len(z.infolist()) == 2 and set(z.namelist()) == {"GlobalPulse-Setup.exe", "README.txt"}
+              assert z.getinfo("GlobalPulse-Setup.exe").file_size == 250095968
+              with z.open("GlobalPulse-Setup.exe") as f:
+                  assert hashlib.file_digest(f, "sha256").hexdigest() == "93f04537f570e95af1d265e21165ca018844178deba4070352aec3e4393730ed"
+              assert hashlib.sha256(z.read("README.txt")).hexdigest() == "336686c1cf0cc3d247ffe7064e27fcfc69d329724d99db244a63f34bbbf10f6f273"
+          print("All unauthenticated public asset downloads and both installer ZIP members match the recorded identities.")
+          PY
+      - name: Correct stale draft description only, preserving all release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" > "$RUNNER_TEMP/gp-release-current.json"
+          # Stop if someone has edited the release or changed assets since the readback began.
+          for key in '.body' '.draft' '.tag_name' '.target_commitish' '.assets'; do
+            diff -q <(jq -cS "$key" "$RUNNER_TEMP/gp-release-before.json") <(jq -cS "$key" "$RUNNER_TEMP/gp-release-current.json") || exit 1
+          done
+          jq -e '.body | startswith("**DRAFT — NOT READY TO PUBLISH.**")' "$RUNNER_TEMP/gp-release-current.json" >/dev/null
+          cat > "$RUNNER_TEMP/gp-release-notes.md" <<'NOTES'
+          # Global Pulse 0.1.1 / E2
+
+          **See the world. Follow the story.**
+
+          Global Pulse is a free, local-first Windows desktop workstation for source-linked global news and event monitoring, world maps, saved situations, alerts and intelligence briefs. Developed by **Dietrich AI Labs**.
+
+          > **Early public release (November 28, 2026):** the exact signed installer passed independent cryptographic and unchanged-payload QA, and all published assets passed unauthenticated byte/hash verification. The release was published before all final physical Windows and distribution acceptance records were complete. This is not a claim of full independent security, platform or provider certification.
+
+          ## Download
+
+          **[Global Pulse Windows x64 installer ZIP](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/GlobalPulse-0.1.1-E2-Windows-x64-SelfSigned.zip)** — 249.4 MB. Extract both files (setup EXE and README); follow the included installation and usage instructions. Windows 10 version 2004 or later / Windows 11 x64. Optional live cameras require Microsoft Edge WebView2 Runtime.
+
+          The installer is self-signed by Dietrich AI Labs; the certificate is not trusted by default Windows policy and has no trusted timestamp. Verify the exact download and do not bypass Windows security protections.
+
+          ## Highlights
+
+          - World monitor, attributed news feed, map and topic/region filters.
+          - Saved situations, local archive, economic observations and alerts.
+          - Daily/Weekly intelligence briefs, paged previews and full exports.
+          - Internet radio, curated WebSDR receivers, still-image views and optional consented live cameras.
+          - Optional local translation models. YouTube and KiwiSDR integration are not included.
+
+          Provider availability, permissions, coverage and performance vary. Global Pulse is informational, not an emergency warning service. See the [official README](https://github.com/dietrichailabs-oss/Global-News-Pulse#readme) and [user guide](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/v0.1.1/docs/USER_GUIDE.md).
+
+          ## Exact download integrity
+
+          ZIP (249427400 bytes):
+          ```
+          7934833da53c8772162612b76b79c6be676a726e1360f2b708f3db8f10f6f273
+          ```
+          Signed setup EXE inside (250095968 bytes):
+          ```
+          93f04537f570e95af1d265e21165ca018844178deba4070352aec3e4393730ed
+          ```
+          Independent evidence: 2,412 regression tests plus 10 subtests, eight offline lifecycle checks, 3,360-file runtime integrity audit, and [signed installer cryptographic/payload QA](https://github.com/dietrichailabs-oss/Global-News-Pulse/pull/183#issuecomment-7241332815). Physical signed-installation acceptance remains a separate scope. No rebuild or re-signing.
+
+          ## Source and license
+
+          Original authorized application code is MIT; third-party components and source/provider terms are separate. The source tag v0.1.1 identifies 2a83254e5543e19e38c9dd5429b40ee96ae5cfad, with runtime source d4ff8fb70b1dc8ae41b14f23ad519ca04450679a.
+
+          Required corresponding-source archives, free of charge:
+          - [Qt 6.12.0](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/qt-everywhere-src-6.12.0.zip)
+          - [PySide 6.12.0](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/pyside-setup-everywhere-src-6.12.0.zip)
+          - [Qt WebEngine/PDF 6.140.0-rc](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/qtwebengine-everywhere-src-6.140.0-rc.tar.xz)
+          - [Source checksums](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1/SHA256SUMS.txt)
+          - [Source and replacement instructions](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/v0.1.1/packaging/licenses/qt-webengine-pdf/SOURCE-AND-REPLACEMENT.md) and [Qt compliance record](https://github.com/dietrichailabs-oss/Global-News-Pulse/blob/v0.1.1/packaging/licenses/QT-6.12.0-OPEN-SOURCE-COMPLIANCE.json).
+
+          These exact public source assets must remain available alongside distribution. Report missing source or notices through [GitHub Issues](https://github.com/dietrichailabs-oss/Global-News-Pulse/issues). The accompanying README predates publication; its held-status language is superseded only as to actual publication and source hosting, not outstanding acceptance conditions.
+
+          **Publisher: Dietrich AI Labs** · [Website](https://www.dietrichailabs.com/)
+          NOTES
+          gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -f body="$(cat "$RUNNER_TEMP/gp-release-notes.md")" > "$RUNNER_TEMP/gp-release-updated.json"
+          test "$(jq -r '.draft' "$RUNNER_TEMP/gp-release-updated.json")" = false
+          diff -q <(jq -cS '[.assets[]|{id,name,size,digest}]|sort_by(.id)' "$RUNNER_TEMP/gp-release-before.json") <(jq -cS '[.assets[]|{id,name,size,digest}]|sort_by(.id)' "$RUNNER_TEMP/gp-release-updated.json")
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" = "$TARGET"
+          echo 'Release notes updated only. Exact assets, tag and public state preserved.'
