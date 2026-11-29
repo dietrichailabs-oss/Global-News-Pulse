@@ -59,7 +59,7 @@
       <text x="65" y="322" font-size="120" font-weight="800" letter-spacing="2" fill="url(#accent)">PULSE</text>
       <rect x="72" y="354" width="160" height="5" rx="2.5" fill="url(#accent)"/>
       <text x="71" y="414" font-size="40" font-weight="650" fill="#e0f5fb">See the world. Follow the story.</text>
-      <text x="73" y="455" font-size="27" font-weight="500" fill="#9fc1d6">Global intelligence • Windows desktop</text>
+      <text x="73" y="455" font-size="27" font-weight="500" fill="#9fc1d6">Global intelligence • Windows &amp; Linux</text>
     </g>
   </g>
   <rect x="1" y="1" width="1278" height="498" rx="27" fill="none" stroke="#22465c" stroke-width="2"/>
