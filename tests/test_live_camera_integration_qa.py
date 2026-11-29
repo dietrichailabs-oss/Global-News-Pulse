@@ -388,3 +388,14 @@ def test_live_consent_survives_news_reordering_not_removal(panel, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", remove)
     assert tile.watch() is False
     assert tile.camera is None and len(FakeLiveCamera.instances) == 1
+
+def test_reentrant_stop_during_player_start_does_not_claim_connection(panel,monkeypatch):
+    tile=select_camera(panel,"bsyc-seacliff-live")
+    def cancelled(player):
+        player.active=True
+        tile.user_stop()
+        return True
+    monkeypatch.setattr(FakeLiveCamera,"start",cancelled)
+    assert tile.watch() is False
+    assert tile.camera is None and not FakeLiveCamera.instances[-1].active
+    assert "Media stopped" in tile.note.text()

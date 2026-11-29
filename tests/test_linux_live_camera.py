@@ -163,3 +163,15 @@ def test_renderer_failure_and_deadline(player):
     assert widget.start()
     widget.deadline.timeout.emit()
     assert not widget.active and "timed out" in messages[-1]
+
+def test_start_cannot_report_success_after_synchronous_retirement(player,monkeypatch):
+    widget,sessions,messages=player
+    original=FakeView.setUrl
+    def set_url(view,url):
+        original(view,url)
+        if url.toString()==widget.policy.page:
+            widget.stop()
+    monkeypatch.setattr(FakeView,"setUrl",set_url)
+    assert widget.start() is False
+    assert not widget.active and widget._session is None
+    assert sessions[0][3].retired and not widget.deadline.isActive()

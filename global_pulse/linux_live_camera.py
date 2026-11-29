@@ -218,7 +218,9 @@ class LinuxLiveCamera(QWidget):
             self.deadline.start(self.LOAD_TIMEOUT_MS)
             self._status("Connecting original camera player · video not yet verified")
             view.setUrl(QUrl(self.policy.page))
-            return True
+            # Qt may deliver synchronous hide/stop callbacks during navigation.
+            # Never report a successful start for a retired session.
+            return self._active and not self._closed and self._session is session
         except (ImportError,OSError,RuntimeError,ValueError,AttributeError,TypeError):
             self._fail("Linux camera player unavailable; use Source")
             return False

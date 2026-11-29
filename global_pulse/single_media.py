@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from html import escape
 import unicodedata
+import sys
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QLabel, QPushButton, QTabWidget, QMessageBox, QCheckBox,
+    QApplication, QWidget, QVBoxLayout, QLabel, QPushButton, QTabWidget, QMessageBox, QCheckBox,
     QComboBox, QHBoxLayout, QLineEdit,
 )
 
@@ -97,6 +99,33 @@ class MediaPanel(QWidget):
         self.stop_button.clicked.connect(self.stop)
         layout.addWidget(self.stop_button)
         self.tiles = [self.camera]
+        self._linux_compositor_anchor = self._prepare_linux_compositor()
+
+    def _prepare_linux_compositor(self):
+        # Qt >= 6.4 can recreate the native top-level surface when its first
+        # texture-backed child is added after show(). WebEngine uses a Quick
+        # widget internally; that recreation fires real hide/stop handlers.
+        # Establish composition BEFORE the dashboard is shown, with an empty
+        # local Qt widget. No QML source, browser/profile, network or consent.
+        # Keep normal hide, tab-switch and Stop behavior unchanged.
+        app = QApplication.instance()
+        if sys.platform != "linux" or app is None or app.platformName() not in {
+            "xcb", "wayland", "wayland-egl",
+        }:
+            return None
+        try:
+            from PySide6.QtQuickWidgets import QQuickWidget
+        except ImportError:
+            return None
+        anchor = QQuickWidget(self)
+        anchor.setObjectName("LinuxMediaCompositorAnchor")
+        anchor.setClearColor(QColor(0, 0, 0, 0))
+        anchor.setGeometry(0, 0, 1, 1)
+        anchor.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        anchor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        anchor.lower()
+        anchor.show()
+        return anchor
 
     def configure_radio_preferences(self, getter, setter):
         # Old saved-video preferences are left untouched, but never restored

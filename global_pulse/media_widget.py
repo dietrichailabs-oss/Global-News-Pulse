@@ -311,7 +311,13 @@ class _MediaTile(QFrame):
             )
             self.layout_.insertWidget(3,camera,1)
             self.display.hide()
-            if camera.start() is False:
+            started = camera.start()
+            # A synchronous hide, stop, or source change can retire this
+            # identity while a browser initializes. Do not stop a replacement
+            # or overwrite its status on return from the older start call.
+            if self.camera is not camera:
+                return False
+            if started is False:
                 self.stop()
                 self.note.setText("Camera could not start. Select Source to open the public player.")
                 return False
