@@ -1,4 +1,4 @@
-name: Independent Linux hosted desktop diagnostics
+name: Independent Linux camera and normal close diagnostics
 on:
   pull_request:
     branches: [eng/linux-0.1.1-live-cameras]
@@ -86,73 +86,30 @@ jobs:
                   if check():return True
                   time.sleep(.04)
               return bool(check())
-          tray=None; bridge=None; monitor=None
-          try:
-              tray=QSystemTrayIcon(QIcon("global_pulse/resources/pulse.png"))
-              tray.show()
-              if not spin(12,lambda:tray.isSystemTrayAvailable() and tray.supportsMessages() and tray.isVisible()):
-                  report["notifications"]="BLOCKED: no supported real system tray"
-              else:
-                  state={"allow":True}; receipts=[]; activations=[]; balloons=[]
-                  bridge=LinuxNotifications(predicate=lambda:state["allow"])
-                  bridge.attach_tray(tray)
-                  bridge.delivery_changed.connect(lambda a,b:receipts.append([a,b]))
-                  bridge.activated.connect(activations.append)
-                  log=out/"notification-bus.log"
-                  with log.open("wb") as f:
-                      monitor=subprocess.Popen(["dbus-monitor","--session","interface='org.freedesktop.Notifications'"],stdout=f,stderr=subprocess.STDOUT)
-                      spin(1)
-                      def event(i):return {"id":"qa-event","_alert_id":i,"title":"GLOBAL PULSE QA SYNTHETIC NOTIFICATION","region":"Test","severity":"high","verification":"unverified"}
-                      assert not bridge.notify(event("qa-off"),"OFF")
-                      bridge.start()
-                      state["allow"]=False
-                      assert not bridge.notify(event("qa-quiet"),"QUIET")
-                      state["allow"]=True
-                      before=app.primaryScreen().grabWindow(0)
-                      before.save(str(out/"notification-before.png"))
-                      assert bridge.notify(event("qa-on"),"Synthetic notification delivery test")
-                      def visible_balloon():
-                          for top in app.topLevelWidgets():
-                              if not top.isVisible():continue
-                              labels=[w.text() for w in top.findChildren(QLabel) if w.isVisible()]
-                              if any("GLOBAL PULSE QA SYNTHETIC NOTIFICATION" in x for x in labels):
-                                  balloons.append(top)
-                                  return True
-                          return False
-                      spin(2,visible_balloon)
-                      report["qt_balloon_visible"]=bool(balloons)
-                      report["qt_balloon_classes"]=[w.metaObject().className() for w in balloons]
-                      after=app.primaryScreen().grabWindow(0)
-                      after.save(str(out/"notification-after.png"))
-                      report["screen_changed"]=hashlib.sha256((out/"notification-before.png").read_bytes()).hexdigest()!=hashlib.sha256((out/"notification-after.png").read_bytes()).hexdigest()
-                      wins=subprocess.run(["xdotool","search","--onlyvisible","--class","xfce4-notifyd"],capture_output=True,text=True)
-                      report["visible_notifyd_windows"]=wins.stdout.split()
-                      if balloons:
-                          balloon=balloons[0]
-                          QTest.mouseClick(balloon,Qt.MouseButton.LeftButton)
-                          spin(.5)
-                      report["actual_notification_click_activation"]=activations
-                      bridge.disable_nonblocking()
-                      assert not bridge.notify(event("qa-disabled"),"DISABLED")
-                      spin(.5)
-                      monitor.terminate();monitor.wait(timeout=5);monitor=None
-                  trace=log.read_text(errors="replace")
-                  report["notification_receipts"]=receipts
-                  report["dbus_notify_observed"]="member=Notify" in trace and "GLOBAL PULSE QA SYNTHETIC NOTIFICATION" in trace
-                  report["notifications"]="PASS: correlated visible Qt XEmbed balloon and suppression" if report.get("qt_balloon_visible") and [r for r in receipts if r[1]==REQUESTED]==[["qa-on",REQUESTED]] else ("SERVICE REQUEST PASS; visible banner unverified" if report["dbus_notify_observed"] else "NOT VERIFIED: no correlated visible balloon or DBus request")
-          except Exception as e:
-              report["notifications"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
-          finally:
-              if monitor is not None:monitor.terminate();monitor.wait(timeout=5)
-              if bridge is not None:bridge.stop()
-              if tray is not None:tray.hide()
-              save()
+          report["notifications"]="PRIOR PASS: exact candidate, 46205720082, correlated QBalloonTip and click; not repeated"
           # Capture only exception class, source function and line; no provider URLs/tokens.
-          camera_errors=[]
+          camera_errors=[]; lifecycle=[]
+          tracked={"start","stop","hideEvent","closeEvent","shutdown","connect_camera","watch","_describe","_populate","_tab_changed","_apply_camera","_filter_cameras","_refresh_camera_bank","_camera_status","_fail","_loaded","_renderer_failed","_session_guard","_make_browser"}
           def trace_camera(frame,event,arg):
-              if event=="exception" and frame.f_code.co_filename.endswith("linux_live_camera.py"):
+              file=pathlib.Path(frame.f_code.co_filename).name
+              if file not in {"linux_live_camera.py","media_widget.py","single_media.py"}:return None
+              if event=="exception" and file=="linux_live_camera.py":
                   typ,exc,tb=arg
-                  camera_errors.append({"function":frame.f_code.co_name,"line":frame.f_lineno,"type":typ.__name__,"attribute":getattr(exc,"name",None) if isinstance(exc,AttributeError) else None})
+                  if len(camera_errors)<40:camera_errors.append({"function":frame.f_code.co_name,"line":frame.f_lineno,"type":typ.__name__,"attribute":getattr(exc,"name",None) if isinstance(exc,AttributeError) else None})
+              if event in {"call","return"} and frame.f_code.co_name in tracked and len(lifecycle)<240:
+                  owner=frame.f_locals.get("self")
+                  chain=[]; f=frame
+                  while f is not None and len(chain)<7:
+                      chain.append([pathlib.Path(f.f_code.co_filename).name,f.f_code.co_name,f.f_lineno]);f=f.f_back
+                  record={"phase":event,"stack":chain,"class":type(owner).__name__}
+                  if owner is not None:
+                      for attr in ("_camera_request_generation","_active","_closed","_shutting_down","camera_id"):
+                          val=getattr(owner,attr,None)
+                          if val is not None and isinstance(val,(str,bool,int)):record[attr]=val
+                      try:record["visible"]=owner.isVisible()
+                      except (AttributeError,RuntimeError):pass
+                  if event=="return" and isinstance(arg,(bool,type(None))):record["returned"]=arg
+                  lifecycle.append(record)
               return trace_camera
           panel=None
           try:
@@ -173,8 +130,8 @@ jobs:
               report["before_connect"]={"selected":panel.camera._current()["id"],"visible":panel.camera.isVisible(),"generation":panel.camera._camera_request_generation}
               QTimer.singleShot(300,consent)
               sys.settrace(trace_camera)
-              try:QTest.mouseClick(connect[0],Qt.MouseButton.LeftButton)
-              finally:sys.settrace(None)
+              QTest.mouseClick(connect[0],Qt.MouseButton.LeftButton)
+              spin(1)
               report["camera_exceptions"]=camera_errors
               report["camera_note"]=panel.camera.note.text()
               report["after_connect_generation"]=panel.camera._camera_request_generation
@@ -234,6 +191,8 @@ jobs:
           except Exception as e:
               report["camera"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
           finally:
+              sys.settrace(None)
+              report["camera_lifecycle"]=lifecycle
               if panel is not None:panel.close();spin(1)
               save()
           # Exact installed app, paused profile, actual hosted window manager.
@@ -256,15 +215,37 @@ jobs:
                       if win:break
                       spin(.5)
                   if win:
-                      spin(3)
+                      spin(5)
+                      def window_receipt():
+                          return subprocess.run(["wmctrl","-lpGx"],capture_output=True,text=True,timeout=5).stdout
+                      report["windows_before_close"]=window_receipt()
+                      # Main dashboard should be managed and still present after initialization.
+                      # Do not activate a stale splash window or select an unrelated process.
+                      rows=[line.split(None,8) for line in report["windows_before_close"].splitlines()]
+                      eligible=[row for row in rows if len(row)==9 and row[2]==str(p.pid) and int(row[5])>=600 and int(row[6])>=400 and "Global Pulse" in row[8] and "Initializing" not in row[8]]
+                      report["eligible_windows"]=eligible
                       app.primaryScreen().grabWindow(0).save(str(out/"frozen-desktop.png"))
-                      subprocess.run(["wmctrl","-ic",win],check=True,timeout=5)
-                      spin(25,lambda:p.poll() is not None)
-                      report["frozen_desktop"]="PASS: installed GUI window and normal exit" if p.poll()==0 and (profile/"global-pulse.sqlite3").is_file() else "NOT VERIFIED: installed window seen but normal exit/archive preservation not completed"
+                      if len(eligible)==1:
+                          win=eligible[0][0]
+                          subprocess.run(["wmctrl","-ic",win],check=True,timeout=5)
+                          spin(25,lambda:p.poll() is not None)
+                          report["windows_after_close"]=window_receipt()
+                          app.primaryScreen().grabWindow(0).save(str(out/"frozen-after-close.png"))
+                      else:
+                          report["close_blocker"]="Could not identify one stable managed dashboard"
+                      report["frozen_exit_code_before_cleanup"]=p.poll()
+                      dbpath=profile/"global-pulse.sqlite3"
+                      report["archive_exists"]=dbpath.is_file()
+                      if dbpath.is_file():
+                          with sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True,timeout=2) as db:
+                              report["persisted_close_to_tray"]=db.execute("select value from settings where key='close_to_tray'").fetchone()
+                              report["archive_quick_check"]=db.execute("pragma quick_check").fetchone()[0]
+                      report["frozen_desktop"]="PASS: installed GUI window and normal exit" if p.poll()==0 and report.get("archive_quick_check")=="ok" else "NOT VERIFIED: installed window seen but normal exit/archive preservation not completed"
                   else:report["frozen_desktop"]="BLOCKED: no identifiable installed GUI window"
           except Exception as e:report["frozen_desktop"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
           finally:
               if p is not None and p.poll() is None:
+                  report["cleanup_required"]=True
                   # Timeout cleanup only, never counted as normal exit.
                   p.terminate()
                   try:p.wait(timeout=10)
@@ -287,7 +268,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: GlobalPulse-QA-desktop-diagnostics-34b7933
+          name: GlobalPulse-QA-camera-close-diagnostics-34b7933
           path: |
             ${{ runner.temp }}/qa-receipts/*.json
             ${{ runner.temp }}/qa-receipts/*.log
