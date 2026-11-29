@@ -1,4 +1,4 @@
-name: Independent Linux camera and normal close diagnostics
+name: Independent corrected Linux live camera playback probe
 on:
   pull_request:
     branches: [eng/linux-0.1.1-live-cameras]
@@ -15,48 +15,23 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 34b7933bb1957fb33580b558eea7d731f70f18b3
+          ref: 2674339aa632f23ce3e1fa2998f165b90e09267d
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      # The independent streaming audit already passed in run 46204756867.
-      # Its anonymous source-metadata recheck hit HTTP 403 and skipped desktop steps.
-      # Preserve that result; retrieve only what is necessary for the desktop test.
-      - name: Retrieve exact previously independently audited Debian member
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Prepare pinned Qt and ordinary hosted desktop
         shell: bash
         run: |
           set -euo pipefail
-          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
-          cd "$RUNNER_TEMP/qa-linux"
-          gh api repos/dietrichailabs-oss/Global-News-Pulse/actions/artifacts/15280230777/zip > original.zip
-          test "$(stat -c %s original.zip)" = 535595406
-          echo '27c99dcb6106665671652138c123e9a9252e94ba4aeb267161ae61538c13c3f5  original.zip' | sha256sum -c
-          python - <<'PY'
-          import hashlib,pathlib,shutil,zipfile
-          name="GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
-          with zipfile.ZipFile("original.zip") as z:
-              members=[x for x in z.namelist() if pathlib.PurePosixPath(x).name==name]
-              assert len(members)==1
-              with z.open(members[0]) as src,pathlib.Path(name).open("xb") as dst:shutil.copyfileobj(src,dst)
-          with open(name,"rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="7a4c732e4332e39221924c2a8d8cb0e300a1a7a92c0f4c8ce1f03956ea9d0468"
-          assert pathlib.Path(name).stat().st_size==220209884
-          print("Exact previously audited DEB verified for desktop test")
-          PY
-      - name: Prepare real hosted desktop and install exact Debian package
-        shell: bash
-        run: |
-          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2674339aa632f23ce3e1fa2998f165b90e09267d
           test "$(id -u)" != 0
+          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth dbus-x11 openbox trayer xfce4-notifyd xdotool wmctrl x11-utils "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
-          test "$(command -v global-pulse)" = /usr/bin/global-pulse
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libegl1 libopengl0 libgl1 libglib2.0-0t64 libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libxcb-keysyms1 libxcb-icccm4 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 libdbus-1-3 libpulse0 libasound2t64 libnss3 libnspr4 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libdrm2 libgbm1 fonts-dejavu-core xdg-utils xvfb xauth dbus-x11 openbox xdotool wmctrl
           python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
           python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
-          test "$(command -v global-pulse)" = /usr/bin/global-pulse
-      - name: Real desktop notification and bounded permitted live camera probe
+      - name: Corrected source actual original-page camera playback and retirement
         shell: bash
         run: |
           set -euo pipefail
@@ -71,7 +46,7 @@ jobs:
           from global_pulse.single_media import MediaPanel
           from global_pulse import linux_live_camera as camera_module
           out=pathlib.Path(sys.argv[1])
-          report={"scope":"Hosted X11 desktop, actual installed launch plus exact source adapter with pinned Qt; not physical hardware","notifications":"NOT RUN","camera":"NOT RUN","frozen_desktop":"NOT RUN"}
+          report={"scope":"Hosted X11, exact corrected source 2674339 plus hash-locked Qt; actual original BSYC page, not frozen package or physical hardware","camera":"NOT RUN"}
           def save():
               (out/"QA_DESKTOP.json").write_text(json.dumps(report,indent=2)+"\n")
               print("QA_DESKTOP",json.dumps(report,sort_keys=True),flush=True)
@@ -86,7 +61,7 @@ jobs:
                   if check():return True
                   time.sleep(.04)
               return bool(check())
-          report["notifications"]="PRIOR PASS: exact candidate, 46205720082, correlated QBalloonTip and click; not repeated"
+          camera_module._session_guard()
           # Capture only exception class, source function and line; no provider URLs/tokens.
           camera_errors=[]; lifecycle=[]
           tracked={"start","stop","hideEvent","closeEvent","shutdown","connect_camera","watch","_describe","_populate","_tab_changed","_apply_camera","_filter_cameras","_refresh_camera_bank","_camera_status","_fail","_loaded","_renderer_failed","_session_guard","_make_browser"}
@@ -145,23 +120,28 @@ jobs:
                       view,page,profile,interceptor=cam._session
                       report["camera_private"]=profile.isOffTheRecord()
                       pid=page.renderProcessPid()
+                      assert pid>0
                       if pid>0:
                           s=dict(line.split(":",1) for line in pathlib.Path("/proc",str(pid),"status").read_text().splitlines() if ":" in line)
                           report["camera_renderer"]={k:s.get(k,"").strip() for k in ("Seccomp","NoNewPrivs")}
                           assert report["camera_renderer"]=={"Seccomp":"2","NoNewPrivs":"1"}
+                          cmd=pathlib.Path("/proc",str(pid),"cmdline").read_bytes().split(b"\0")
+                          assert not any(v in {b"--no-sandbox",b"--disable-setuid-sandbox",b"--disable-web-security"} for v in cmd)
+                      assert report["camera_private"]
                       js="""JSON.stringify(Array.from(document.querySelectorAll('video')).map(v=>({w:v.videoWidth,h:v.videoHeight,t:v.currentTime,ready:v.readyState,paused:v.paused,error:!!v.error})))"""
                       def samples():
                           vals=[]
-                          def visit(f):
+                          def visit(f,key):
                               if f.isValid():
-                                  f.runJavaScript(js,lambda v:vals.append(v))
-                                  for child in f.children():visit(child)
-                          visit(page.mainFrame())
+                                  f.runJavaScript(js,lambda v,k=key:vals.append((k,v)))
+                                  for i,child in enumerate(f.children()):visit(child,key+"."+str(i))
+                          visit(page.mainFrame(),"main")
                           spin(3)
-                          rows=[]
-                          for v in vals:
+                          rows={}
+                          for key,v in vals:
                               if isinstance(v,str):
-                                  try:rows.extend(json.loads(v))
+                                  try:
+                                      for i,item in enumerate(json.loads(v)):rows[key+"."+str(i)]=item
                                   except (ValueError,TypeError):pass
                           return rows
                       # A normal click on an explicitly labelled Play control, if present
@@ -178,15 +158,16 @@ jobs:
                                   report["play_control_clicked"]=True
                       first=samples();spin(4);second=samples()
                       report["video_samples"]=[first,second]
-                      moving=any(a["w"]>0 and a["h"]>0 and a["ready"]>=2 and not a["paused"] and not a["error"] and b["w"]==a["w"] and b["h"]==a["h"] and b["ready"]>=2 and not b["error"] and b["t"]>a["t"]+1 for a in first for b in second)
+                      moving=any(a["w"]>0 and a["h"]>0 and a["ready"]>=2 and not a["paused"] and not a["error"] and second[k]["w"]==a["w"] and second[k]["h"]==a["h"] and second[k]["ready"]>=2 and not second[k]["paused"] and not second[k]["error"] and second[k]["t"]>a["t"]+1 for k,a in first.items() if k in second)
                       report["camera"]="PASS: moving video clock on provider original page" if moving else "NOT VERIFIED: page opened but no advancing decoded video observed"
                       destroyed=[]
                       page.destroyed.connect(lambda *_:destroyed.append("page"))
                       profile.destroyed.connect(lambda *_:destroyed.append("profile"))
                       panel.camera.user_stop()
+                      stopped=panel.camera.camera is None and not cam.active and interceptor.retired
                       spin(10,lambda:len(destroyed)>=2)
                       report["camera_retirement"]=destroyed
-                      report["camera_stop"]="PASS" if destroyed==["page","profile"] else "NOT VERIFIED"
+                      report["camera_stop"]="PASS" if stopped and destroyed==["page","profile"] else "NOT VERIFIED"
                   else:report["camera"]="BLOCKED/FAIL: provider page did not load in exact policy"
           except Exception as e:
               report["camera"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
@@ -195,71 +176,13 @@ jobs:
               report["camera_lifecycle"]=lifecycle
               if panel is not None:panel.close();spin(1)
               save()
-          # Exact installed app, paused profile, actual hosted window manager.
-          # No simulated provider records or live news collection.
-          p=None
-          try:
-              profile=out/"frozen-profile";profile.mkdir()
-              with sqlite3.connect(profile/"global-pulse.sqlite3") as db:
-                  db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-                  db.executemany("INSERT INTO settings VALUES(?,?)",[(k,json.dumps(v)) for k,v in {"archive_mode":"live","enabled_sources":[],"source_enable_all_upgrade_v1":True,"setup_complete":True,"close_to_tray":False,"notifications_enabled":False,"gdelt_batches_enabled":False,"auto_event_cameras":False}.items()])
-              with (out/"frozen-desktop.log").open("wb") as f:
-                  p=subprocess.Popen(["/usr/bin/global-pulse","--no-start","--skip-setup","--data-dir",str(profile)],stdout=f,stderr=subprocess.STDOUT)
-                  end=time.monotonic()+45;win=None
-                  while time.monotonic()<end and p.poll() is None:
-                      r=subprocess.run(["wmctrl","-lp"],capture_output=True,text=True,timeout=5)
-                      for row in r.stdout.splitlines():
-                          columns=row.split(None,4)
-                          if len(columns)==5 and columns[2]==str(p.pid) and "Global Pulse" in columns[4] and "Initializing" not in columns[4]:
-                              win=columns[0];break
-                      if win:break
-                      spin(.5)
-                  if win:
-                      spin(5)
-                      def window_receipt():
-                          return subprocess.run(["wmctrl","-lpGx"],capture_output=True,text=True,timeout=5).stdout
-                      report["windows_before_close"]=window_receipt()
-                      # Main dashboard should be managed and still present after initialization.
-                      # Do not activate a stale splash window or select an unrelated process.
-                      rows=[line.split(None,8) for line in report["windows_before_close"].splitlines()]
-                      eligible=[row for row in rows if len(row)==9 and row[2]==str(p.pid) and int(row[5])>=600 and int(row[6])>=400 and "Global Pulse" in row[8] and "Initializing" not in row[8]]
-                      report["eligible_windows"]=eligible
-                      app.primaryScreen().grabWindow(0).save(str(out/"frozen-desktop.png"))
-                      if len(eligible)==1:
-                          win=eligible[0][0]
-                          subprocess.run(["wmctrl","-ic",win],check=True,timeout=5)
-                          spin(25,lambda:p.poll() is not None)
-                          report["windows_after_close"]=window_receipt()
-                          app.primaryScreen().grabWindow(0).save(str(out/"frozen-after-close.png"))
-                      else:
-                          report["close_blocker"]="Could not identify one stable managed dashboard"
-                      report["frozen_exit_code_before_cleanup"]=p.poll()
-                      dbpath=profile/"global-pulse.sqlite3"
-                      report["archive_exists"]=dbpath.is_file()
-                      if dbpath.is_file():
-                          with sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True,timeout=2) as db:
-                              report["persisted_close_to_tray"]=db.execute("select value from settings where key='close_to_tray'").fetchone()
-                              report["archive_quick_check"]=db.execute("pragma quick_check").fetchone()[0]
-                      report["frozen_desktop"]="PASS: installed GUI window and normal exit" if p.poll()==0 and report.get("archive_quick_check")=="ok" else "NOT VERIFIED: installed window seen but normal exit/archive preservation not completed"
-                  else:report["frozen_desktop"]="BLOCKED: no identifiable installed GUI window"
-          except Exception as e:report["frozen_desktop"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
-          finally:
-              if p is not None and p.poll() is None:
-                  report["cleanup_required"]=True
-                  # Timeout cleanup only, never counted as normal exit.
-                  p.terminate()
-                  try:p.wait(timeout=10)
-                  except subprocess.TimeoutExpired:p.kill();p.wait()
-              save()
           PY
           cat > "$RUNNER_TEMP/qa-linux/session.sh" <<'SH'
           #!/bin/bash
           set -eu
           openbox >"$1/openbox.log" 2>&1 &
-          trayer --edge top --align right --widthtype request --height 28 >"$1/trayer.log" 2>&1 &
           for i in $(seq 1 30); do if wmctrl -m >"$1/wm-ready.log" 2>&1; then break; fi; sleep 1; done
           wmctrl -m
-          gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation >"$1/notify-server.log" 2>&1 || true
           python "$2" "$1"
           SH
           # No token in desktop process environment, no root GUI or sandbox flags.
@@ -268,7 +191,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: GlobalPulse-QA-camera-close-diagnostics-34b7933
+          name: GlobalPulse-QA-live-camera-2674339
           path: |
             ${{ runner.temp }}/qa-receipts/*.json
             ${{ runner.temp }}/qa-receipts/*.log
