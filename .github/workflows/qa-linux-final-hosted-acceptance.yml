@@ -1,4 +1,4 @@
-name: Independent Linux hosted desktop continuation
+name: Independent Linux hosted desktop diagnostics
 on:
   pull_request:
     branches: [eng/linux-0.1.1-live-cameras]
@@ -51,40 +51,11 @@ jobs:
           set -euo pipefail
           test "$(id -u)" != 0
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth dbus-x11 openbox trayer xfce4-notifyd xdotool "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth dbus-x11 openbox trayer xfce4-notifyd xdotool wmctrl x11-utils "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
           test "$(command -v global-pulse)" = /usr/bin/global-pulse
           python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
           python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
           test "$(command -v global-pulse)" = /usr/bin/global-pulse
-      - name: Read installed license texts and exact wheel build metadata
-        shell: bash
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import hashlib,importlib.metadata as md,json,os,pathlib
-          from PySide6.QtCore import QLibraryInfo,qVersion
-          from PySide6.QtWebEngineCore import qWebEngineVersion,qWebEngineChromiumVersion
-          root=pathlib.Path("/opt/global-pulse")
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"qa-receipts"
-          inv=json.loads((root/"licenses/LINUX_LICENSE_INVENTORY.json").read_text())
-          rows={}
-          for r in inv["distributions"]:
-              if r["name"] not in {"global-pulse","mock","sacremoses","pyside6","pyside6-addons","pyside6-essentials","pyside6-pdf","pyside6-webengine","shiboken6"}:continue
-              row=dict(r)
-              row["actual_notice_sha256"]={n:hashlib.sha256((root/n).read_bytes()).hexdigest() for n in r["license_files"]}
-              if r["name"] in {"mock","sacremoses","global-pulse"}:
-                  row["notice_head"]={n:(root/n).read_text(errors="replace")[:1000] for n in r["license_files"]}
-              if r["name"]!="global-pulse":
-                  d=md.distribution(r["name"])
-                  row["wheel_version"]=d.version
-                  row["license_classifiers"]=[x for x in d.metadata.get_all("Classifier",[]) if x.startswith("License")]
-                  row["wheel_metadata"]={k:d.metadata.get(k) for k in ("Name","Version","License","License-Expression","Home-page")}
-                  row["vendor_build_or_sbom_files"]=[str(f) for f in d.files or [] if any(v in str(f).lower() for v in (".spdx","sbom","qt.conf","/metatypes/qt6webengine","qtwebenginecore-config.cmake","qt6core-config.cmake","qt6core-configversion"))][:80]
-              rows[r["name"]]=row
-          report={"qt":qVersion(),"qt_build":QLibraryInfo.build(),"webengine":qWebEngineVersion(),"chromium":qWebEngineChromiumVersion(),"rows":rows,"scope":"Exact installed notices and hash-locked Linux wheel build metadata. Not full upstream source correspondence or license grant."}
-          (out/"QA_LINUX_LICENSE_DETAILS.json").write_text(json.dumps(report,indent=2)+"\n")
-          print("QA_LINUX_LICENSE_DETAILS",json.dumps(report,sort_keys=True))
-          PY
       - name: Real desktop notification and bounded permitted live camera probe
         shell: bash
         run: |
@@ -94,10 +65,11 @@ jobs:
           import hashlib,json,os,pathlib,sqlite3,subprocess,sys,time,traceback
           from PySide6.QtCore import QCoreApplication,QEvent,QPoint,Qt,QTimer
           from PySide6.QtGui import QIcon
-          from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton,QSystemTrayIcon
+          from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton,QSystemTrayIcon,QLabel
           from PySide6.QtTest import QTest
           from global_pulse.linux_notifications import LinuxNotifications,REQUESTED
           from global_pulse.single_media import MediaPanel
+          from global_pulse import linux_live_camera as camera_module
           out=pathlib.Path(sys.argv[1])
           report={"scope":"Hosted X11 desktop, actual installed launch plus exact source adapter with pinned Qt; not physical hardware","notifications":"NOT RUN","camera":"NOT RUN","frozen_desktop":"NOT RUN"}
           def save():
@@ -121,10 +93,11 @@ jobs:
               if not spin(12,lambda:tray.isSystemTrayAvailable() and tray.supportsMessages() and tray.isVisible()):
                   report["notifications"]="BLOCKED: no supported real system tray"
               else:
-                  state={"allow":True}; receipts=[]
+                  state={"allow":True}; receipts=[]; activations=[]; balloons=[]
                   bridge=LinuxNotifications(predicate=lambda:state["allow"])
                   bridge.attach_tray(tray)
                   bridge.delivery_changed.connect(lambda a,b:receipts.append([a,b]))
+                  bridge.activated.connect(activations.append)
                   log=out/"notification-bus.log"
                   with log.open("wb") as f:
                       monitor=subprocess.Popen(["dbus-monitor","--session","interface='org.freedesktop.Notifications'"],stdout=f,stderr=subprocess.STDOUT)
@@ -138,12 +111,27 @@ jobs:
                       before=app.primaryScreen().grabWindow(0)
                       before.save(str(out/"notification-before.png"))
                       assert bridge.notify(event("qa-on"),"Synthetic notification delivery test")
-                      spin(2)
+                      def visible_balloon():
+                          for top in app.topLevelWidgets():
+                              if not top.isVisible():continue
+                              labels=[w.text() for w in top.findChildren(QLabel) if w.isVisible()]
+                              if any("GLOBAL PULSE QA SYNTHETIC NOTIFICATION" in x for x in labels):
+                                  balloons.append(top)
+                                  return True
+                          return False
+                      spin(2,visible_balloon)
+                      report["qt_balloon_visible"]=bool(balloons)
+                      report["qt_balloon_classes"]=[w.metaObject().className() for w in balloons]
                       after=app.primaryScreen().grabWindow(0)
                       after.save(str(out/"notification-after.png"))
                       report["screen_changed"]=hashlib.sha256((out/"notification-before.png").read_bytes()).hexdigest()!=hashlib.sha256((out/"notification-after.png").read_bytes()).hexdigest()
                       wins=subprocess.run(["xdotool","search","--onlyvisible","--class","xfce4-notifyd"],capture_output=True,text=True)
                       report["visible_notifyd_windows"]=wins.stdout.split()
+                      if balloons:
+                          balloon=balloons[0]
+                          QTest.mouseClick(balloon,Qt.MouseButton.LeftButton)
+                          spin(.5)
+                      report["actual_notification_click_activation"]=activations
                       bridge.disable_nonblocking()
                       assert not bridge.notify(event("qa-disabled"),"DISABLED")
                       spin(.5)
@@ -151,7 +139,7 @@ jobs:
                   trace=log.read_text(errors="replace")
                   report["notification_receipts"]=receipts
                   report["dbus_notify_observed"]="member=Notify" in trace and "GLOBAL PULSE QA SYNTHETIC NOTIFICATION" in trace
-                  report["notifications"]="PASS real desktop service request observed; visual window evidence separately recorded" if report["dbus_notify_observed"] and [r for r in receipts if r[1]==REQUESTED]==[["qa-on",REQUESTED]] else "FAIL no correlated real desktop request"
+                  report["notifications"]="PASS: correlated visible Qt XEmbed balloon and suppression" if report.get("qt_balloon_visible") and [r for r in receipts if r[1]==REQUESTED]==[["qa-on",REQUESTED]] else ("SERVICE REQUEST PASS; visible banner unverified" if report["dbus_notify_observed"] else "NOT VERIFIED: no correlated visible balloon or DBus request")
           except Exception as e:
               report["notifications"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
           finally:
@@ -159,6 +147,13 @@ jobs:
               if bridge is not None:bridge.stop()
               if tray is not None:tray.hide()
               save()
+          # Capture only exception class, source function and line; no provider URLs/tokens.
+          camera_errors=[]
+          def trace_camera(frame,event,arg):
+              if event=="exception" and frame.f_code.co_filename.endswith("linux_live_camera.py"):
+                  typ,exc,tb=arg
+                  camera_errors.append({"function":frame.f_code.co_name,"line":frame.f_lineno,"type":typ.__name__,"attribute":getattr(exc,"name",None) if isinstance(exc,AttributeError) else None})
+              return trace_camera
           panel=None
           try:
               # Only the owner-linked provider's original IPCamLive watch page.
@@ -175,8 +170,14 @@ jobs:
                   w=app.activeModalWidget()
                   if isinstance(w,QMessageBox) and w.windowTitle()=="Connect to public camera?":
                       w.button(QMessageBox.StandardButton.Yes).click()
+              report["before_connect"]={"selected":panel.camera._current()["id"],"visible":panel.camera.isVisible(),"generation":panel.camera._camera_request_generation}
               QTimer.singleShot(300,consent)
-              QTest.mouseClick(connect[0],Qt.MouseButton.LeftButton)
+              sys.settrace(trace_camera)
+              try:QTest.mouseClick(connect[0],Qt.MouseButton.LeftButton)
+              finally:sys.settrace(None)
+              report["camera_exceptions"]=camera_errors
+              report["camera_note"]=panel.camera.note.text()
+              report["after_connect_generation"]=panel.camera._camera_request_generation
               cam=panel.camera.camera
               if cam is None:
                   report["camera"]="BLOCKED: camera route could not start"
@@ -247,19 +248,19 @@ jobs:
                   p=subprocess.Popen(["/usr/bin/global-pulse","--no-start","--skip-setup","--data-dir",str(profile)],stdout=f,stderr=subprocess.STDOUT)
                   end=time.monotonic()+45;win=None
                   while time.monotonic()<end and p.poll() is None:
-                      r=subprocess.run(["xdotool","search","--onlyvisible","--pid",str(p.pid)],capture_output=True,text=True)
-                      if r.returncode==0:
-                          for w in r.stdout.split():
-                              name=subprocess.run(["xdotool","getwindowname",w],capture_output=True,text=True).stdout
-                              if "Global Pulse" in name and "Initializing" not in name:win=w;break
+                      r=subprocess.run(["wmctrl","-lp"],capture_output=True,text=True,timeout=5)
+                      for row in r.stdout.splitlines():
+                          columns=row.split(None,4)
+                          if len(columns)==5 and columns[2]==str(p.pid) and "Global Pulse" in columns[4] and "Initializing" not in columns[4]:
+                              win=columns[0];break
                       if win:break
                       spin(.5)
                   if win:
                       spin(3)
                       app.primaryScreen().grabWindow(0).save(str(out/"frozen-desktop.png"))
-                      subprocess.run(["xdotool","windowactivate","--sync",win,"key","alt+F4"],check=True,timeout=10)
+                      subprocess.run(["wmctrl","-ic",win],check=True,timeout=5)
                       spin(25,lambda:p.poll() is not None)
-                      report["frozen_desktop"]="PASS: installed GUI window and normal exit" if p.poll()==0 else "NOT VERIFIED: installed window seen but normal exit not completed"
+                      report["frozen_desktop"]="PASS: installed GUI window and normal exit" if p.poll()==0 and (profile/"global-pulse.sqlite3").is_file() else "NOT VERIFIED: installed window seen but normal exit/archive preservation not completed"
                   else:report["frozen_desktop"]="BLOCKED: no identifiable installed GUI window"
           except Exception as e:report["frozen_desktop"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
           finally:
@@ -275,7 +276,8 @@ jobs:
           set -eu
           openbox >"$1/openbox.log" 2>&1 &
           trayer --edge top --align right --widthtype request --height 28 >"$1/trayer.log" 2>&1 &
-          sleep 2
+          for i in $(seq 1 30); do if wmctrl -m >"$1/wm-ready.log" 2>&1; then break; fi; sleep 1; done
+          wmctrl -m
           gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation >"$1/notify-server.log" 2>&1 || true
           python "$2" "$1"
           SH
@@ -285,7 +287,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: GlobalPulse-QA-desktop-34b7933
+          name: GlobalPulse-QA-desktop-diagnostics-34b7933
           path: |
             ${{ runner.temp }}/qa-receipts/*.json
             ${{ runner.temp }}/qa-receipts/*.log
