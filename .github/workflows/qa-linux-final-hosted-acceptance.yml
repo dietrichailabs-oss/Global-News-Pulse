@@ -1,4 +1,4 @@
-name: Independent corrected Linux package audit and playback diagnostics
+name: Independent corrected Linux frozen desktop and offline codec acceptance
 on:
   pull_request:
     branches: [eng/linux-0.1.1-live-cameras]
@@ -20,150 +20,49 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Prepare pinned Qt and ordinary hosted desktop
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 5327e00ecd9e817f897793ae3edab60cfefea669
-          test "$(id -u)" != 0
-          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libegl1 libopengl0 libgl1 libglib2.0-0t64 libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libxcb-keysyms1 libxcb-icccm4 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 libdbus-1-3 libpulse0 libasound2t64 libnss3 libnspr4 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libdrm2 libgbm1 fonts-dejavu-core xdg-utils xvfb xauth dbus-x11 openbox xdotool wmctrl
-          python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
-          python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
-      - name: Independently retrieve exact corrected held package bytes
+      # The corrected independent streaming audit already passed in run 46209125067.
+      # Do not repeat the package audit or contact live providers.
+      # Preserve that result; retrieve only what is necessary for the desktop test.
+      - name: Retrieve exact previously independently audited Debian member
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
           cd "$RUNNER_TEMP/qa-linux"
           gh api repos/dietrichailabs-oss/Global-News-Pulse/actions/artifacts/15287849589/zip > original.zip
           test "$(stat -c %s original.zip)" = 535679077
           echo '60879593f5af18e9a276fc87cefad29e6b9136bf8a06719110261366ded12a52  original.zip' | sha256sum -c
           python - <<'PY'
-          import hashlib,json,pathlib,shutil,zipfile
-          root=pathlib.Path.cwd()
-          def get(z,base):
-              names=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==base]
-              assert len(names)==1,(base,names)
-              return names[0]
+          import hashlib,pathlib,shutil,zipfile
+          name="GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
           with zipfile.ZipFile("original.zip") as z:
-              assert len(z.namelist())==len(set(z.namelist()))
-              for name in ("MANIFEST.json","PACKAGE_RECEIPT.json","LINUX_LICENSE_INVENTORY.json"):
-                  (root/name).write_bytes(z.read(get(z,name)))
-              m=json.loads((root/"MANIFEST.json").read_bytes())
-              receipt=json.loads((root/"PACKAGE_RECEIPT.json").read_bytes())
-              assert m["source"]==receipt["source"]=="5327e00ecd9e817f897793ae3edab60cfefea669"
-              assert m["manifest_excludes_self"] is True and len(m["files"])==receipt["files"]
-              expected={"GlobalPulse-0.1.1-Linux-amd64-HELD.deb","GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz","SHA256SUMS.txt"}
-              assert len(receipt["assets"])==3 and {x["name"] for x in receipt["assets"]}==expected
-              for row in receipt["assets"]:
-                  name=row["name"]
-                  member=get(z,name)
-                  assert z.getinfo(member).file_size==row["bytes"]
-                  with z.open(member) as src,(root/name).open("xb") as dst:shutil.copyfileobj(src,dst)
-                  with (root/name).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==row["sha256"]
-                  print("QA corrected exact member PASS",name,row["bytes"],row["sha256"],flush=True)
+              members=[x for x in z.namelist() if pathlib.PurePosixPath(x).name==name]
+              assert len(members)==1
+              with z.open(members[0]) as src,pathlib.Path(name).open("xb") as dst:shutil.copyfileobj(src,dst)
+          with open(name,"rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e1c6ad29e440136b788aa07f54840df81ca5f898126bfac07d8a8f6b9e4ff94d"
+          assert pathlib.Path(name).stat().st_size==220236124
+          print("Exact previously audited DEB verified for desktop test")
           PY
-          sha256sum --check --strict SHA256SUMS.txt
-      - name: Independent Debian and portable stream verification and notice audit
+      - name: Prepare real hosted desktop and install exact Debian package
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/qa-linux"
-          python - <<'PY'
-          import hashlib,json,os,pathlib,stat,subprocess,tarfile
-          root=pathlib.Path.cwd()
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"qa-receipts"
-          raw=(root/"MANIFEST.json").read_bytes()
-          m=json.loads(raw)
-          expected={r["path"]:r for r in m["files"]}
-          assert len(expected)==len(m["files"])
-          assert len({x.casefold() for x in expected})==len(expected)
-          notices={}
-          elf={}
-          def scan(tf,prefix,label):
-              seen=set()
-              for t in tf:
-                  n=t.name.removeprefix("./").rstrip("/")
-                  if t.isdir(): continue
-                  if not n.startswith(prefix):
-                      if label=="deb":
-                          assert n in {"usr/bin/global-pulse","usr/share/applications/global-pulse.desktop","usr/share/icons/hicolor/256x256/apps/global-pulse.png","usr/share/doc/global-pulse/copyright"},n
-                          continue
-                      raise AssertionError(n)
-                  rel=n[len(prefix):]
-                  assert rel not in seen and ".." not in pathlib.PurePosixPath(rel).parts,rel
-                  seen.add(rel)
-                  if rel=="MANIFEST.json":
-                      assert tf.extractfile(t).read()==raw
-                      continue
-                  r=expected[rel]
-                  if t.issym():
-                      assert r["type"]=="symlink" and r["target"]==t.linkname,rel
-                      assert not pathlib.PurePosixPath(t.linkname).is_absolute(),rel
-                      continue
-                  assert t.isfile() and r["type"]=="file" and t.size==r["bytes"],rel
-                  assert t.mode&0o777==int(r["mode"],8),rel
-                  f=tf.extractfile(t)
-                  h=hashlib.sha256(); h1=hashlib.sha1()
-                  first=f.read(4);h.update(first);h1.update(first)
-                  iself=first==b"\x7fELF"
-                  small=rel=="LICENSE" or rel.startswith("licenses/")
-                  data=bytearray(first) if small else None
-                  for b in iter(lambda:f.read(1024*1024),b""):
-                      h.update(b);h1.update(b)
-                      if data is not None:data.extend(b)
-                  assert h.hexdigest()==r["sha256"],rel
-                  if label=="portable":
-                      if iself:elf[rel]={"sha256":h.hexdigest(),"sha1":h1.hexdigest()}
-                      if data is not None:notices[rel]=bytes(data)
-              assert seen==set(expected)|{"MANIFEST.json"},(label,len(seen))
-              print("INDEPENDENT_RUNTIME_PASS",label,len(seen)-1,flush=True)
-          p=subprocess.Popen(["dpkg-deb","--fsys-tarfile",str(root/"GlobalPulse-0.1.1-Linux-amd64-HELD.deb")],stdout=subprocess.PIPE)
-          with tarfile.open(fileobj=p.stdout,mode="r|") as t:scan(t,"opt/global-pulse/","deb")
-          assert p.wait()==0
-          with tarfile.open("GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz","r|gz") as t:scan(t,"GlobalPulse/","portable")
-          assert len(elf)>0
-          inv=json.loads((root/"LINUX_LICENSE_INVENTORY.json").read_bytes())
-          assert json.loads(notices["licenses/LINUX_LICENSE_INVENTORY.json"])==inv
-          original=pathlib.Path(os.environ["GITHUB_WORKSPACE"])
-          assert notices["LICENSE"]==(original/"LICENSE").read_bytes()
-          for n in ("Qt-LGPL-3.0-only.txt","Qt-GPL-3.0-only.txt","Chromium-140-BSD-LICENSE.txt","PDFium-BSD-Apache-LICENSE.txt"):
-              assert notices["licenses/qt-open-source/"+n]==(original/"packaging/licenses"/n).read_bytes(),n
-          rows=[r for r in inv["distributions"] if r["name"] in {"global-pulse","mock","sacremoses","pyside6","pyside6-addons","pyside6-essentials","pyside6-pdf","pyside6-webengine","shiboken6"}]
-          for r in rows:
-              assert all(n in notices for n in r["license_files"])
-              print("LICENSE_ROW",json.dumps(r,sort_keys=True),flush=True)
-          mapping=json.loads(notices["licenses/qt-open-source/corresponding-source/SOURCE_MAP.json"])
-          assert hashlib.sha256(notices["licenses/qt-open-source/corresponding-source/SOURCE-NOTICES.txt"]).hexdigest()==mapping["documents"]["SOURCE-NOTICES.txt"]["sha256"]
-          # Existing vendor SBOM is Windows evidence; test whether actual Linux ELF digests occur.
-          vendor_hashes=set()
-          for name,data in notices.items():
-              if name.endswith(".spdx.json"):
-                  obj=json.loads(data)
-                  for f in obj.get("files",[]):
-                      for c in f.get("checksums",[]):
-                          vendor_hashes.add(str(c.get("checksumValue","")).lower())
-          vendor_matches=[n for n,v in elf.items() if v["sha1"] in vendor_hashes or v["sha256"] in vendor_hashes]
-          report={"source":m["source"],"independent_package_payloads":"PASS","manifest_paths":len(expected),"elf_count":len(elf),"actual_notice_count":len(notices),"flagged_distributions":rows,"missing_license_texts":inv["missing_license_texts"],"unresolved_metadata":inv["unresolved_license_metadata"],"existing_vendor_sbom_elf_matches":vendor_matches,"linux_source_correspondence":"PENDING exact vendor Linux build/source relationship and Linux-specific replacement instructions"}
-          (out/"QA_INDEPENDENT_AUDIT.json").write_text(json.dumps(report,indent=2)+"\n")
-          print("QA_INDEPENDENT_AUDIT",json.dumps(report,sort_keys=True),flush=True)
-          PY
-          dpkg-deb --info GlobalPulse-0.1.1-Linux-amd64-HELD.deb
-          dpkg-deb --control GlobalPulse-0.1.1-Linux-amd64-HELD.deb control
-          find control -maxdepth 1 -type f -printf '%f\n'
-          test ! -e control/preinst && test ! -e control/postinst && test ! -e control/prerm && test ! -e control/postrm
-      - name: Corrected source actual original-page camera playback and retirement
+          test "$(id -u)" != 0
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth dbus-x11 openbox trayer xfce4-notifyd xdotool wmctrl x11-utils ffmpeg "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
+          test "$(command -v global-pulse)" = /usr/bin/global-pulse
+          python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
+          python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
+          test "$(command -v global-pulse)" = /usr/bin/global-pulse
+      - name: Corrected installed dashboard normal close and archive verification
         shell: bash
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/qa-receipts"
           cat > "$RUNNER_TEMP/qa-linux/desktop.py" <<'PY'
-          import hashlib,json,os,pathlib,subprocess,sys,time
-          from collections import Counter
-          from urllib.parse import urlsplit
+          import hashlib,json,os,pathlib,sqlite3,subprocess,sys,time,traceback
           from PySide6.QtCore import QCoreApplication,QEvent,QPoint,Qt,QTimer
           from PySide6.QtGui import QIcon
           from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton,QSystemTrayIcon,QLabel
@@ -172,7 +71,7 @@ jobs:
           from global_pulse.single_media import MediaPanel
           from global_pulse import linux_live_camera as camera_module
           out=pathlib.Path(sys.argv[1])
-          report={"scope":"Hosted X11, exact corrected source 5327e00 plus hash-locked Qt; actual original BSYC page, not frozen package or physical hardware","camera":"NOT RUN"}
+          report={"scope":"Hosted X11 exact corrected installed 5327e00; not physical hardware","notifications":"NOT RUN","camera":"PRIOR source connection/Stop PASS, moving video unverified; not repeated","frozen_desktop":"NOT RUN"}
           def save():
               (out/"QA_DESKTOP.json").write_text(json.dumps(report,indent=2)+"\n")
               print("QA_DESKTOP",json.dumps(report,sort_keys=True),flush=True)
@@ -187,160 +86,162 @@ jobs:
                   if check():return True
                   time.sleep(.04)
               return bool(check())
-          camera_module._session_guard()
-          requests=Counter()
-          original_policy=camera_module.CameraPolicy.request_allowed
-          def observe(policy,value,**kw):
-              allowed=original_policy(policy,value,**kw)
-              try:
-                  host=urlsplit(value.removeprefix('blob:')).hostname or ''
-              except ValueError:host=''
-              host_label=host if host in policy.hosts else ('unreviewed:'+hashlib.sha256(host.encode()).hexdigest()[:12] if host else 'local-or-invalid')
-              requests[(host_label,bool(allowed),bool(kw.get('main')),bool(kw.get('frame')))]+=1
-              return allowed
-          camera_module.CameraPolicy.request_allowed=observe
-          # Capture only exception class, source function and line; no provider URLs/tokens.
-          camera_errors=[]; lifecycle=[]
-          tracked={"start","stop","hideEvent","closeEvent","shutdown","connect_camera","watch","_describe","_populate","_tab_changed","_apply_camera","_filter_cameras","_refresh_camera_bank","_camera_status","_fail","_loaded","_renderer_failed","_session_guard","_make_browser"}
-          def trace_camera(frame,event,arg):
-              file=pathlib.Path(frame.f_code.co_filename).name
-              if file not in {"linux_live_camera.py","media_widget.py","single_media.py"}:return None
-              if event=="exception" and file=="linux_live_camera.py":
-                  typ,exc,tb=arg
-                  if len(camera_errors)<40:camera_errors.append({"function":frame.f_code.co_name,"line":frame.f_lineno,"type":typ.__name__,"attribute":getattr(exc,"name",None) if isinstance(exc,AttributeError) else None})
-              if event in {"call","return"} and frame.f_code.co_name in tracked and len(lifecycle)<240:
-                  owner=frame.f_locals.get("self")
-                  chain=[]; f=frame
-                  while f is not None and len(chain)<7:
-                      chain.append([pathlib.Path(f.f_code.co_filename).name,f.f_code.co_name,f.f_lineno]);f=f.f_back
-                  record={"phase":event,"stack":chain,"class":type(owner).__name__}
-                  if owner is not None:
-                      for attr in ("_camera_request_generation","_active","_closed","_shutting_down","camera_id"):
-                          val=getattr(owner,attr,None)
-                          if val is not None and isinstance(val,(str,bool,int)):record[attr]=val
-                      try:record["visible"]=owner.isVisible()
-                      except (AttributeError,RuntimeError):pass
-                  if event=="return" and isinstance(arg,(bool,type(None))):record["returned"]=arg
-                  lifecycle.append(record)
-              return trace_camera
-          panel=None
+          report["notifications"]="PRIOR PASS: baseline source adapter, 46205720082, correlated QBalloonTip and click; not repeated"
+          # Exact installed app, paused profile, actual hosted window manager.
+          # No simulated provider records or live news collection.
+          p=None
           try:
-              # Only the owner-linked provider's original IPCamLive watch page.
-              # No CoastalCOMS standalone player, raw stream, recording, DOM change or autoplay override.
-              panel=MediaPanel()
-              panel.resize(1250,850);panel.show()
-              panel.tabs.setCurrentWidget(panel.camera_page)
-              panel.camera_search.setText("Brighton & Seacliff Yacht Club")
-              spin(1)
-              assert panel.camera._current()["id"]=="bsyc-seacliff-live"
-              connect=[b for b in panel.camera.findChildren(QPushButton) if b.accessibleName()=="Connect selected media source"]
-              assert len(connect)==1
-              def consent():
-                  w=app.activeModalWidget()
-                  if isinstance(w,QMessageBox) and w.windowTitle()=="Connect to public camera?":
-                      w.button(QMessageBox.StandardButton.Yes).click()
-              report["before_connect"]={"selected":panel.camera._current()["id"],"visible":panel.camera.isVisible(),"generation":panel.camera._camera_request_generation}
-              QTimer.singleShot(300,consent)
-              sys.settrace(trace_camera)
-              QTest.mouseClick(connect[0],Qt.MouseButton.LeftButton)
-              spin(1)
-              report["camera_exceptions"]=camera_errors
-              report["camera_note"]=panel.camera.note.text()
-              report["after_connect_generation"]=panel.camera._camera_request_generation
-              cam=panel.camera.camera
-              if cam is None:
-                  report["camera"]="BLOCKED: camera route could not start"
-              else:
-                  spin(35,lambda:not cam.active or "page loaded" in cam.message.text().lower())
-                  report["camera_status"]=cam.message.text()
-                  if cam.active and cam._session:
-                      view,page,profile,interceptor=cam._session
-                      report["camera_private"]=profile.isOffTheRecord()
-                      pid=page.renderProcessPid()
-                      assert pid>0
-                      if pid>0:
-                          s=dict(line.split(":",1) for line in pathlib.Path("/proc",str(pid),"status").read_text().splitlines() if ":" in line)
-                          report["camera_renderer"]={k:s.get(k,"").strip() for k in ("Seccomp","NoNewPrivs")}
-                          assert report["camera_renderer"]=={"Seccomp":"2","NoNewPrivs":"1"}
-                          cmd=pathlib.Path("/proc",str(pid),"cmdline").read_bytes().split(b"\0")
-                          assert not any(v in {b"--no-sandbox",b"--disable-setuid-sandbox",b"--disable-web-security"} for v in cmd)
-                      assert report["camera_private"]
-                      js="""JSON.stringify({videos:Array.from(document.querySelectorAll('video')).map(v=>({w:v.videoWidth,h:v.videoHeight,t:v.currentTime,ready:v.readyState,paused:v.paused,error:!!v.error})),iframeCount:document.querySelectorAll('iframe').length,ready:document.readyState,codec:['video/mp4; codecs="avc1.42E01E"','video/webm; codecs="vp9"','application/vnd.apple.mpegurl'].map(t=>document.createElement('video').canPlayType(t)),unavailable:/not available|unavailable|not allowed|access denied/i.test(document.body?.innerText||'')})"""
-                      def samples():
-                          vals={}; frames=[]; callbacks=[]
-                          def issue(key,run):
-                              def received(v):vals[key]=v
-                              callbacks.append(received)
-                              run(js,received)
-                          def visit(f,key):
-                              if not f.isValid():return
-                              frames.append(f)
-                              issue(key,f.runJavaScript)
-                              for i,child in enumerate(f.children()):visit(child,key+"."+str(i))
-                          issue("page",page.runJavaScript)
-                          visit(page.mainFrame(),"main")
-                          spin(8,lambda:len(vals)==len(callbacks))
-                          rows={}; detail={}
-                          for key,v in vals.items():
-                              detail[key]={"callback_type":type(v).__name__}
-                              if isinstance(v,str):
-                                  try:
-                                      obj=json.loads(v)
-                                      detail[key].update({k:obj[k] for k in ("iframeCount","ready","codec","unavailable")})
-                                      for i,item in enumerate(obj["videos"]):rows[key+"."+str(i)]=item
-                                  except (ValueError,TypeError,KeyError):detail[key]["parse_failed"]=True
-                          return rows,{"frame_count":len(frames),"callbacks_expected":len(callbacks),"callbacks_received":len(vals),"details":detail}
-                      # A normal click on an explicitly labelled Play control, if present
-                      # in the original main document; do not invoke HTMLMediaElement.play().
-                      coords=[]
-                      page.runJavaScript("""JSON.stringify(Array.from(document.querySelectorAll('button,[role=button]')).filter(b=>/^(play|play video)$/i.test((b.getAttribute('aria-label')||b.innerText||'').trim())).map(b=>{let r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width,r.height]}).filter(r=>r[2]>0&&r[3]>0))""",coords.append)
-                      spin(2,lambda:bool(coords))
-                      if coords and isinstance(coords[0],str):
-                          buttons=json.loads(coords[0])
-                          if len(buttons)==1:
-                              x,y,w,h=buttons[0]
-                              if 0<=x<view.width() and 0<=y<view.height():
-                                  subprocess.run(["xdotool","mousemove",str(view.mapToGlobal(QPoint(int(x),int(y))).x()),str(view.mapToGlobal(QPoint(int(x),int(y))).y()),"click","1"],check=True,timeout=5)
-                                  report["play_control_clicked"]=True
-                      first,d1=samples();spin(6);second,d2=samples()
-                      report["video_samples"]=[first,second]
-                      report["playback_measurement"]=[d1,d2]
-                      moving=any(a["w"]>0 and a["h"]>0 and a["ready"]>=2 and not a["paused"] and not a["error"] and second[k]["w"]==a["w"] and second[k]["h"]==a["h"] and second[k]["ready"]>=2 and not second[k]["paused"] and not second[k]["error"] and second[k]["t"]>a["t"]+1 for k,a in first.items() if k in second)
-                      report["camera"]="PASS: moving video clock on provider original page" if moving else "NOT VERIFIED: page opened but no advancing decoded video observed"
-                      destroyed=[]
-                      page.destroyed.connect(lambda *_:destroyed.append("page"))
-                      profile.destroyed.connect(lambda *_:destroyed.append("profile"))
-                      panel.camera.user_stop()
-                      stopped=panel.camera.camera is None and not cam.active and interceptor.retired
-                      spin(10,lambda:len(destroyed)>=2)
-                      report["camera_retirement"]=destroyed
-                      report["camera_stop"]="PASS" if stopped and destroyed==["page","profile"] else "NOT VERIFIED"
-                  else:report["camera"]="BLOCKED/FAIL: provider page did not load in exact policy"
-          except Exception as e:
-              report["camera"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
+              profile=out/"frozen-profile";profile.mkdir()
+              with sqlite3.connect(profile/"global-pulse.sqlite3") as db:
+                  db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                  db.executemany("INSERT INTO settings VALUES(?,?)",[(k,json.dumps(v)) for k,v in {"archive_mode":"live","enabled_sources":[],"source_enable_all_upgrade_v1":True,"setup_complete":True,"close_to_tray":False,"notifications_enabled":False,"gdelt_batches_enabled":False,"auto_event_cameras":False}.items()])
+              with (out/"frozen-desktop.log").open("wb") as f:
+                  p=subprocess.Popen(["/usr/bin/global-pulse","--no-start","--skip-setup","--data-dir",str(profile)],stdout=f,stderr=subprocess.STDOUT)
+                  end=time.monotonic()+45;win=None
+                  while time.monotonic()<end and p.poll() is None:
+                      r=subprocess.run(["wmctrl","-lp"],capture_output=True,text=True,timeout=5)
+                      for row in r.stdout.splitlines():
+                          columns=row.split(None,4)
+                          if len(columns)==5 and columns[2]==str(p.pid) and "Global Pulse" in columns[4] and "Initializing" not in columns[4]:
+                              win=columns[0];break
+                      if win:break
+                      spin(.5)
+                  if win:
+                      spin(5)
+                      def window_receipt():
+                          return subprocess.run(["wmctrl","-lpGx"],capture_output=True,text=True,timeout=5).stdout
+                      report["windows_before_close"]=window_receipt()
+                      # Main dashboard should be managed and still present after initialization.
+                      # Do not activate a stale splash window or select an unrelated process.
+                      rows=[line.split(None,8) for line in report["windows_before_close"].splitlines()]
+                      eligible=[row for row in rows if len(row)==9 and row[2]==str(p.pid) and int(row[5])>=600 and int(row[6])>=400 and "Global Pulse" in row[8] and "Initializing" not in row[8]]
+                      report["eligible_windows"]=eligible
+                      app.primaryScreen().grabWindow(0).save(str(out/"frozen-desktop.png"))
+                      if len(eligible)==1:
+                          win=eligible[0][0]
+                          subprocess.run(["wmctrl","-ic",win],check=True,timeout=5)
+                          spin(25,lambda:p.poll() is not None)
+                          report["windows_after_close"]=window_receipt()
+                          app.primaryScreen().grabWindow(0).save(str(out/"frozen-after-close.png"))
+                      else:
+                          report["close_blocker"]="Could not identify one stable managed dashboard"
+                      report["frozen_exit_code_before_cleanup"]=p.poll()
+                      dbpath=profile/"global-pulse.sqlite3"
+                      report["archive_exists"]=dbpath.is_file()
+                      if dbpath.is_file():
+                          with sqlite3.connect(f"file:{dbpath}?mode=ro",uri=True,timeout=2) as db:
+                              report["persisted_close_to_tray"]=db.execute("select value from settings where key='close_to_tray'").fetchone()
+                              report["archive_quick_check"]=db.execute("pragma quick_check").fetchone()[0]
+                      report["frozen_desktop"]="PASS: installed GUI window and normal exit" if p.poll()==0 and report.get("archive_quick_check")=="ok" else "NOT VERIFIED: installed window seen but normal exit/archive preservation not completed"
+                  else:report["frozen_desktop"]="BLOCKED: no identifiable installed GUI window"
+          except Exception as e:report["frozen_desktop"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:240]
           finally:
-              sys.settrace(None)
-              report["camera_lifecycle"]=lifecycle
-              report["request_counts"]=[{"host":h,"admitted":ok,"main":main,"frame":frame,"count":n} for (h,ok,main,frame),n in requests.items()]
-              camera_module.CameraPolicy.request_allowed=original_policy
-              if panel is not None:panel.shutdown();panel.close();spin(1)
+              if p is not None and p.poll() is None:
+                  report["cleanup_required"]=True
+                  # Timeout cleanup only, never counted as normal exit.
+                  p.terminate()
+                  try:p.wait(timeout=10)
+                  except subprocess.TimeoutExpired:p.kill();p.wait()
               save()
           PY
           cat > "$RUNNER_TEMP/qa-linux/session.sh" <<'SH'
           #!/bin/bash
           set -eu
           openbox >"$1/openbox.log" 2>&1 &
+          trayer --edge top --align right --widthtype request --height 28 >"$1/trayer.log" 2>&1 &
           for i in $(seq 1 30); do if wmctrl -m >"$1/wm-ready.log" 2>&1; then break; fi; sleep 1; done
           wmctrl -m
+          gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation >"$1/notify-server.log" 2>&1 || true
           python "$2" "$1"
           SH
           # No token in desktop process environment, no root GUI or sandbox flags.
           env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 PYTHONPATH="$PWD" QT_QPA_PLATFORM=xcb XDG_DATA_HOME="$evidence/xdg-data" XDG_CONFIG_HOME="$evidence/xdg-config" XDG_CACHE_HOME="$evidence/xdg-cache" timeout 210 xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash "$RUNNER_TEMP/qa-linux/session.sh" "$evidence" "$RUNNER_TEMP/qa-linux/desktop.py" 2>&1 | tee "$evidence/desktop-probe.log"
+      - name: Actual local synthetic video decode on pinned Qt without provider network
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/qa-linux"
+          ev="$RUNNER_TEMP/qa-receipts"
+          # Harmless generated color test clips; no provider media, no recording.
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -t 4 -an -c:v libx264 -profile:v baseline -pix_fmt yuv420p -movflags +faststart "$work/local-avc.mp4"
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -t 4 -an -c:v libvpx-vp9 -pix_fmt yuv420p "$work/local-vp9.webm"
+          cat > "$work/codec.py" <<'PY'
+          import json,os,pathlib,sys,time
+          from PySide6.QtCore import QCoreApplication,QEvent,QUrl
+          from PySide6.QtWidgets import QApplication
+          from PySide6.QtWebEngineCore import QWebEnginePage,QWebEngineProfile,QWebEngineSettings
+          from PySide6.QtWebEngineWidgets import QWebEngineView
+          from global_pulse.linux_live_camera import _session_guard
+          _session_guard()
+          assert os.getuid()!=0
+          work=pathlib.Path(sys.argv[1]);out=pathlib.Path(sys.argv[2])
+          app=QApplication([])
+          profile=QWebEngineProfile(app)
+          assert profile.isOffTheRecord()
+          view=QWebEngineView()
+          page=QWebEnginePage(profile,view)
+          view.setPage(page);view.resize(640,480);view.show()
+          # Test-only local document, in isolated network namespace. Production
+          # camera policy and playback gesture requirement are untouched.
+          settings=page.settings()
+          settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,True)
+          settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls,False)
+          settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,True)
+          def spin(predicate,sec):
+              end=time.monotonic()+sec
+              while time.monotonic()<end:
+                  app.processEvents()
+                  QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+                  if predicate():return True
+                  time.sleep(.03)
+              return False
+          def runjs(script):
+              done=[]
+              page.runJavaScript(script,done.append)
+              assert spin(lambda:bool(done),8),"JS callback missing"
+              return done[0]
+          results={}
+          for label,name,mime in (("AVC","local-avc.mp4",'video/mp4; codecs="avc1.42E01E"'),("VP9","local-vp9.webm",'video/webm; codecs="vp9"')):
+              loaded=[]
+              page.loadFinished.connect(loaded.append)
+              html=work/"probe.html"
+              html.write_text('<html><body><button style="position:absolute;left:20px;top:20px;width:200px;height:60px" onclick="document.getElementById(\'v\').play().catch(()=>{})">Play local test</button><video id="v" muted style="position:absolute;left:20px;top:100px" src="'+name+'"></video></body></html>')
+              view.setUrl(QUrl.fromLocalFile(str(html)))
+              assert spin(lambda:bool(loaded),15) and loaded[-1]
+              page.loadFinished.disconnect(loaded.append)
+              pid=page.renderProcessPid();assert pid>0
+              status=dict(line.split(":",1) for line in pathlib.Path("/proc",str(pid),"status").read_text().splitlines() if ":" in line)
+              assert status["Seccomp"].strip()=="2" and status["NoNewPrivs"].strip()=="1"
+              command=pathlib.Path("/proc",str(pid),"cmdline").read_bytes().split(b"\0")
+              assert not any(x in {b"--no-sandbox",b"--disable-setuid-sandbox",b"--disable-web-security"} for x in command)
+              capability=runjs("document.getElementById('v').canPlayType("+json.dumps(mime)+")")
+              import subprocess
+              from PySide6.QtCore import QPoint
+              pos=view.mapToGlobal(QPoint(110,45))
+              subprocess.run(["xdotool","mousemove",str(pos.x()),str(pos.y()),"click","1"],check=True,timeout=5)
+              def sample():
+                  return json.loads(runjs("JSON.stringify((v=>({time:v.currentTime,w:v.videoWidth,h:v.videoHeight,ready:v.readyState,error:v.error?.code||0,paused:v.paused}))(document.getElementById('v')))"))
+              spin(lambda:False,1)
+              first=sample()
+              spin(lambda:False,2)
+              second=sample()
+              moving=second["time"]>first["time"]+.25 and second["w"]==160 and second["h"]==120 and not second["error"]
+              results[label]={"advertised":capability,"first":first,"second":second,"decoded_advancing":moving}
+          report={"scope":"Pinned source Qt, local synthetic clips only, isolated network namespace, not provider stream or frozen app codec proof","sandbox":"Seccomp 2 / NoNewPrivs 1","results":results}
+          (out/"QA_LOCAL_CODEC.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("QA_LOCAL_CODEC",json.dumps(report,sort_keys=True),flush=True)
+          view.close()
+          view.deleteLater()
+          QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+          app.processEvents()
+          PY
+          # No external network, no token, no browser sandbox bypass.
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 PYTHONPATH="$PWD" QT_QPA_PLATFORM=xcb XDG_DATA_HOME="$ev/codec-data" XDG_CONFIG_HOME="$ev/codec-config" XDG_CACHE_HOME="$ev/codec-cache" timeout 100 xvfb-run -a -s '-screen 0 1024x768x24' python "$work/codec.py" "$work" "$ev" 2>&1 | tee "$ev/local-codec.log"
       - name: Retain independent evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: GlobalPulse-QA-corrected-package-and-camera-5327e00
+          name: GlobalPulse-QA-frozen-codec-5327e00
           path: |
             ${{ runner.temp }}/qa-receipts/*.json
             ${{ runner.temp }}/qa-receipts/*.log
