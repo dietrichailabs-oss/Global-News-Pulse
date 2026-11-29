@@ -1,0 +1,213 @@
+name: Independent final Linux Source dispatch calibration
+on:
+  pull_request:
+    branches: [eng/linux-0.1.1-live-cameras]
+    paths: ['.github/workflows/qa-linux-final-hosted-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'qa/linux-final-hosted-acceptance-34b7933'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0ee2ac3e0f3d466ef1a423623464adb827b22aa2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      # Independent final package, license and wheel audit already PASS in 46279104020.
+      - name: Retrieve exact previously audited DEB and prepare isolated desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
+          cd "$RUNNER_TEMP/qa-linux"
+          gh api repos/dietrichailabs-oss/Global-News-Pulse/actions/artifacts/15314707318/zip > original.zip
+          test "$(stat -c %s original.zip)" = 535585630
+          echo 'cdebeb5cf770b6eac72bc12b370d52dd1185b42d94ad9d349300e26b989a960f  original.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,pathlib,shutil,zipfile
+          name="GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
+          with zipfile.ZipFile("original.zip") as z:
+              matches=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==name]
+              assert len(matches)==1
+              with z.open(matches[0]) as src,pathlib.Path(name).open("xb") as dst:shutil.copyfileobj(src,dst)
+          with open(name,"rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e5271a3dced74cf844132ab86ed4ce6618094aef6e5be9e487b8f9d272b5a6a0"
+          assert pathlib.Path(name).stat().st_size==220189992
+          print("Previously independently audited DEB identity PASS")
+          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 openbox trayer xdotool wmctrl at-spi2-core python3-pyatspi x11-utils desktop-file-utils "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
+          test "$(command -v global-pulse)" = /usr/bin/global-pulse
+      - name: Exact frozen browser-only camera UI and normal close in isolated desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/qa-linux"
+          ev="$RUNNER_TEMP/qa-receipts"
+          mkdir -p "$work/xdg-data/applications" "$work/xdg-config" "$work/xdg-runtime" "$work/test-bin"
+          chmod 700 "$work/xdg-runtime"
+          cat > "$work/qa-browser" <<'SH'
+          #!/bin/sh
+          # This test-only local default handler is not a browser. It records
+          # the original canonical destination, never contacts a provider.
+          printf '%s\n' "$@" >> "$QA_BROWSER_RECEIPT"
+          SH
+          chmod 700 "$work/qa-browser"
+          ln -s "$work/qa-browser" "$work/test-bin/xdg-open"
+          cat > "$work/xdg-data/applications/gp-qa-browser.desktop" <<EOF
+          [Desktop Entry]
+          Type=Application
+          Name=QA local URL receipt
+          Exec=$work/qa-browser %u
+          Terminal=false
+          NoDisplay=true
+          MimeType=x-scheme-handler/http;x-scheme-handler/https;
+          EOF
+          cat > "$work/xdg-config/mimeapps.list" <<'EOF'
+          [Default Applications]
+          x-scheme-handler/http=gp-qa-browser.desktop
+          x-scheme-handler/https=gp-qa-browser.desktop
+          EOF
+          cat > "$work/frozen-ui.py" <<'PY'
+          import json,os,pathlib,sqlite3,subprocess,sys,time
+          import pyatspi as at
+          out=pathlib.Path(sys.argv[1]); work=pathlib.Path(sys.argv[2])
+          profile=work/"frozen-profile";profile.mkdir()
+          report={"scope":"Exact installed 0ee2ac3 Linux UI, real hosted X11 and accessibility, isolated network; calibrated test-only OS launch boundary, no provider playback","ui":"NOT RUN","normal_close":"NOT RUN"}
+          def save():
+              (out/"QA_FROZEN_UI.json").write_text(json.dumps(report,indent=2)+"\n")
+              print("QA_FROZEN_UI",json.dumps(report,sort_keys=True),flush=True)
+          with sqlite3.connect(profile/"global-pulse.sqlite3") as db:
+              db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+              db.executemany("INSERT INTO settings VALUES(?,?)",[(k,json.dumps(v)) for k,v in {"archive_mode":"live","enabled_sources":[],"source_enable_all_upgrade_v1":True,"setup_complete":True,"close_to_tray":False,"notifications_enabled":False,"gdelt_batches_enabled":False,"auto_event_cameras":False}.items()])
+          def wait(fn,seconds=15):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  try:
+                      x=fn()
+                      if x:return x
+                  except (RuntimeError,LookupError):pass
+                  time.sleep(.2)
+              raise RuntimeError("Bounded UI lookup timed out")
+          def walk(root):
+              pending=[root];seen=0
+              while pending and seen<6000:
+                  item=pending.pop(0);seen+=1
+                  yield item
+                  try:pending.extend(item.getChildAtIndex(i) for i in range(min(item.childCount,200)))
+                  except (RuntimeError,LookupError):pass
+          def shown(a):return a.getState().contains(at.STATE_SHOWING)
+          def locate(root,name,role=None):
+              for a in walk(root):
+                  try:
+                      if a.name==name and (role is None or a.getRoleName()==role) and shown(a):return a
+                  except (RuntimeError,LookupError):pass
+          def click(a):
+              # Actual user-equivalent X11 click on accessible bounds.
+              r=a.queryComponent().getExtents(at.DESKTOP_COORDS)
+              assert r.width>0 and r.height>0,(a.name,r)
+              subprocess.run(["xdotool","mousemove",str(r.x+r.width//2),str(r.y+r.height//2),"click","1"],check=True,timeout=5)
+          def windows():return subprocess.check_output(["wmctrl","-lpGx"],text=True,timeout=5)
+          p=None
+          with (out/"frozen-desktop.log").open("wb") as log:
+              try:
+                  p=subprocess.Popen(["/usr/bin/global-pulse","--no-start","--skip-setup","--data-dir",str(profile)],stdout=log,stderr=subprocess.STDOUT)
+                  def main_window():
+                      rows=[l.split(None,8) for l in windows().splitlines()]
+                      found=[r for r in rows if len(r)==9 and r[2]==str(p.pid) and int(r[5])>=600 and int(r[6])>=400 and "Global Pulse" in r[8] and "Initializing" not in r[8]]
+                      return found[0] if len(found)==1 else None
+                  row=wait(main_window,45)
+                  report["dashboard_window"]=row[0]
+                  time.sleep(3)
+                  def app_root():
+                      for a in at.Registry.getDesktop(0):
+                          try:
+                              if a.get_process_id()==p.pid:return a
+                          except (AttributeError,RuntimeError):
+                              if "global pulse" in a.name.lower():return a
+                      return None
+                  app=wait(app_root,20)
+                  tab=wait(lambda:locate(app,"Cameras","page tab"),12)
+                  click(tab)
+                  search=wait(lambda:locate(app,"Search reviewed camera bank"),12)
+                  search.queryEditableText().setTextContents("Brighton & Seacliff Yacht Club")
+                  time.sleep(1)
+                  connect=wait(lambda:locate(app,"Connect selected media source"),10)
+                  source=wait(lambda:locate(app,"Source ↗ selected media source"),10)
+                  report["connect_enabled"]=connect.getState().contains(at.STATE_ENABLED)
+                  report["source_enabled"]=source.getState().contains(at.STATE_ENABLED)
+                  assert not report["connect_enabled"] and report["source_enabled"]
+                  assert not pathlib.Path(os.environ["QA_BROWSER_RECEIPT"]).exists(),"Unsolicited source dispatch"
+                  # Accessible action is an ordinary UI activation, independent of scroll clipping.
+                  action=source.queryAction()
+                  report["source_actions"]=[action.getName(i) for i in range(action.nActions)]
+                  press=[i for i in range(action.nActions) if action.getName(i).casefold()=="press"]
+                  assert len(press)==1,report["source_actions"]
+                  report["source_press_invoked"]=bool(action.doAction(press[0]))
+                  assert report["source_press_invoked"]
+                  f=pathlib.Path(os.environ["QA_BROWSER_RECEIPT"])
+                  wait(lambda:f.is_file() and f.stat().st_size>0,12)
+                  report["local_url_dispatch"]=f.read_text().splitlines()
+                  assert report["local_url_dispatch"]==["https://www.ipcamlive.com/bsyc1080"]
+                  report["ui"]="PASS: Connect disabled, explicit Source dispatches reviewed original URL to local test handler"
+              except Exception as e:
+                  report["ui"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:300]
+                  # Retain names/roles from isolated synthetic desktop for precise diagnostic.
+                  try:report["accessible_nodes"]=[{"name":a.name,"role":a.getRoleName()} for a in list(walk(app))[:250]]
+                  except (NameError,RuntimeError,LookupError):pass
+              finally:
+                  try:
+                      if p is not None and p.poll() is None:
+                          row=main_window()
+                          if row:
+                              report["windows_before_close"]=windows()
+                              subprocess.run(["wmctrl","-ic",row[0]],check=True,timeout=5)
+                              try:p.wait(timeout=30)
+                              except subprocess.TimeoutExpired:pass
+                      report["exit_before_cleanup"]=p.poll() if p is not None else None
+                      if (profile/"global-pulse.sqlite3").is_file():
+                          with sqlite3.connect(f"file:{profile/'global-pulse.sqlite3'}?mode=ro",uri=True,timeout=2) as db:report["archive_quick_check"]=db.execute("pragma quick_check").fetchone()[0]
+                      report["normal_close"]="PASS" if report["exit_before_cleanup"]==0 and report.get("archive_quick_check")=="ok" else "NOT VERIFIED"
+                  except Exception as e:report["normal_close"]="BLOCKED/FAIL: "+type(e).__name__+": "+str(e)[:200]
+                  if p is not None and p.poll() is None:
+                      p.terminate()
+                      try:p.wait(timeout=10)
+                      except subprocess.TimeoutExpired:p.kill();p.wait()
+                  save()
+          # An unsuccessful probe is not a passing acceptance run.
+          assert report["ui"].startswith("PASS") and report["normal_close"]=="PASS"
+          PY
+          cat > "$work/session.sh" <<'SH'
+          #!/bin/bash
+          set -eu
+          openbox >"$1/openbox.log" 2>&1 &
+          trayer --edge top --align right --widthtype request --height 28 >"$1/trayer.log" 2>&1 &
+          for i in $(seq 1 30); do if wmctrl -m >"$1/wm-ready.log" 2>&1; then break; fi; sleep 1; done
+          wmctrl -m
+          # Calibrate the test-only OS launch boundary using a reserved domain.
+          # No actual network request occurs.
+          test "$(command -v xdg-open)" = "$2/test-bin/xdg-open"
+          xdg-open https://example.invalid/qa-calibration
+          test "$(cat "$QA_BROWSER_RECEIPT")" = "https://example.invalid/qa-calibration"
+          mv "$QA_BROWSER_RECEIPT" "$1/calibration.log"
+          /usr/bin/python3 "$2/frozen-ui.py" "$1" "$2"
+          SH
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i HOME="$HOME" PATH="$work/test-bin:/usr/bin:/bin" LANG=C.UTF-8 XDG_CURRENT_DESKTOP=X-Generic QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_ACCESSIBILITY=1 XDG_DATA_HOME="$work/xdg-data" XDG_CONFIG_HOME="$work/xdg-config" XDG_RUNTIME_DIR="$work/xdg-runtime" BROWSER="$work/qa-browser" QA_BROWSER_RECEIPT="$work/browser-receipt.txt" timeout 180 xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash "$work/session.sh" "$ev" "$work" 2>&1 | tee "$ev/frozen-ui.log"
+      - name: Retain independent evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: GlobalPulse-QA-final-source-dispatch-0ee2ac3
+          path: |
+            ${{ runner.temp }}/qa-receipts/*.json
+            ${{ runner.temp }}/qa-receipts/*.log
+          if-no-files-found: warn
+          retention-days: 30
