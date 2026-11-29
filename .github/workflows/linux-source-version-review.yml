@@ -1,0 +1,73 @@
+name: Linux Qt source version and public archive recheck
+on:
+  push:
+    branches: [eng/linux-0.1.1-live-cameras]
+    paths: ['.github/workflows/linux-source-version-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && github.ref == 'refs/heads/eng/linux-0.1.1-live-cameras'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve original source archives without credentials and verify exact bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gp-linux-source" "$RUNNER_TEMP/gp-linux-source-evidence"
+          cd "$RUNNER_TEMP/gp-linux-source"
+          while IFS='|' read -r name size sha; do
+            env -u GH_TOKEN -u GITHUB_TOKEN curl --disable --fail --location --silent --show-error --retry 1 --max-time 180 --proto '=https' --proto-redir '=https' --output "$name" "https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/download/v0.1.1-source/$name"
+            test "$(stat -c %s "$name")" = "$size"
+            printf '%s  %s\n' "$sha" "$name" | sha256sum --check --strict
+          done <<'PINS'
+          qt-everywhere-src-6.12.0.zip|604643023|a72e89c33726d742e67edf494abf7b625eaffc756673221c9823322ecd1a32d1
+          pyside-setup-everywhere-src-6.12.0.zip|23393479|15b25c9e06f3acb8930c318192f3c20aee162f4b8d01bf4b4c60193c924cd847
+          qtwebengine-everywhere-src-6.140.0-rc.tar.xz|580351144|61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621
+          SHA256SUMS.txt|311|595847eecf2ec0e53e91dafbfa4e335ce9b4a00152435790d63b79e0b25510a1
+          PINS
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Read archive Chromium version and revision markers without extracting or executing source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gp-linux-source"
+          python3 - <<'PY'
+          import json,os,pathlib,tarfile
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-linux-source-evidence"
+          report={"scope":"Anonymous archive-byte and source-version review; not exact Linux build provenance",
+                  "linux_wheel_chromium":"140.0.7339.225","windows_notice_chromium":"140.0.7339.264",
+                  "source_markers":{},"chromium_source_version":None,
+                  "upstream_linux_source_relationship":"OPEN"}
+          with tarfile.open("qtwebengine-everywhere-src-6.140.0-rc.tar.xz","r|xz") as archive:
+              for m in archive:
+                  if not m.isfile() or m.size>32768:
+                      continue
+                  p=pathlib.PurePosixPath(m.name)
+                  rel="/".join(p.parts[1:])
+                  if rel in {".tag",".cmake.conf","src/3rdparty/chromium/chrome/VERSION",
+                             "src/3rdparty/chromium/DEPS","src/3rdparty/chromium/base/version_info/lastchange.txt",
+                             "src/3rdparty/chromium/LASTCHANGE","src/3rdparty/chromium/.git-revision"}:
+                      value=archive.extractfile(m).read().decode("utf-8",errors="replace")
+                      report["source_markers"][rel]=value
+                      if rel.endswith("/chrome/VERSION"):
+                          parts=dict(line.split("=",1) for line in value.splitlines() if "=" in line)
+                          keys=("MAJOR","MINOR","BUILD","PATCH")
+                          if all(k in parts and parts[k].strip().isdigit() for k in keys):
+                              report["chromium_source_version"]=".".join(parts[k].strip() for k in keys)
+          version=report["chromium_source_version"]
+          report["version_comparison"]="MATCH_VERSION_ONLY" if version==report["linux_wheel_chromium"] else ("DIFFERS" if version else "NOT_LOCATED")
+          (out/"SOURCE_VERSION_REVIEW.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("Archive Chromium version:",version,"Linux wheel:",report["linux_wheel_chromium"],"comparison:",report["version_comparison"])
+          print("Linux build/source mapping remains OPEN; do not infer clearance from version identity.")
+          PY
+      - name: Retain review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: GlobalPulse-Linux-source-version-review
+          path: ${{ runner.temp }}/gp-linux-source-evidence/
+          if-no-files-found: warn
+          retention-days: 30
