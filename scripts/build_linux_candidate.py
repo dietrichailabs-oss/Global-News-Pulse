@@ -138,8 +138,8 @@ def license_inventory(root):
     # comparison receipt as evidence that Linux ELF binaries were mapped.
     source_dir = qt/"corresponding-source"
     source_dir.mkdir()
-    for name in ("SOURCE_MAP.json","SOURCE-AND-REPLACEMENT.md"):
-        shutil.copyfile(bundle/name,source_dir/name)
+    shutil.copyfile(bundle/"SOURCE_MAP.json",source_dir/"SOURCE_MAP.json")
+    shutil.copyfile(ROOT/"docs/LINUX_SOURCE_AND_REPLACEMENT.md",source_dir/"SOURCE-AND-REPLACEMENT.md")
     expected = mapping["documents"]["SOURCE-NOTICES.txt"]
     materialize_notice_parts(bundle,source_dir/"SOURCE-NOTICES.txt",expected)
     for p in sorted(bundle.glob("*.source.spdx")):
@@ -150,11 +150,59 @@ def license_inventory(root):
         p = pathlib.Path(sys.base_prefix)/name
         if p.is_file():
             shutil.copyfile(p,out/("Python-"+platform.python_version()+"-"+name))
-    inventory_data = {"scope":"Linux engineering license inventory; not final distribution clearance",
+    # Reconcile only the actual exact license texts inspected by independent QA.
+    reviewed = {
+        "global-pulse": ("0.1.1","MIT","bbf8fc3d8cae675a393ce29ade697cd213474b681f22ad1e3b67ee1ef1d76088"),
+        "mock": ("5.2.0","BSD-2-Clause","5831ee149d3850b28df8ff02fb7bd07cecda81e85cc8435c20827d3922202d34"),
+        "sacremoses": ("0.2.0","MIT","efe03a5e303b216ad2008b100da2ac2fbe6aa3ca442f2cfb931227f996fd2ebe"),
+    }
+    for name,(version,expression,digest) in reviewed.items():
+        row=by_name[name]
+        check(row["version"]==version and any(sha(root/p)==digest for p in row["license_files"]),
+              f"Previously reviewed license identity changed: {name}")
+        row["original_license_metadata"]=row["license"]
+        row["license"]=expression
+        row["license_evidence_sha256"]=digest
+    shared=[(qt/name).relative_to(root).as_posix() for name in ("Qt-LGPL-3.0-only.txt","Qt-GPL-3.0-only.txt","Chromium-140-BSD-LICENSE.txt","PDFium-BSD-Apache-LICENSE.txt")]
+    shared.append((source_dir/"SOURCE-NOTICES.txt").relative_to(root).as_posix())
+    for name in QT_EXPECTED_DISTRIBUTIONS:
+        by_name[name]["shared_notice_references"]=shared
+        by_name[name]["notice_scope"]="Aggregate Qt texts; original per-wheel license-file list preserved"
+    # Match every shipped Qt/PySide/Shiboken ELF by exact bytes to the
+    # hash-locked Linux wheel files, rather than Windows PE/SPDX hashes.
+    wheels={}
+    for name in QT_EXPECTED_DISTRIBUTIONS:
+        dist=metadata.distribution(name)
+        for item in dist.files or []:
+            p=pathlib.Path(dist.locate_file(item))
+            if not p.is_file():
+                continue
+            with p.open("rb") as f:
+                if f.read(4)!=b"\x7fELF":
+                    continue
+            wheels.setdefault(p.name,[]).append({"distribution":name,"version":dist.version,"wheel_path":str(item),"sha256":sha(p)})
+    mapped=[]
+    for p in sorted(root.rglob("*")):
+        rel=p.relative_to(root)
+        if p.is_symlink() or not p.is_file() or not any(part.lower() in {"pyside6","shiboken6"} for part in rel.parts):
+            continue
+        with p.open("rb") as f:
+            if f.read(4)!=b"\x7fELF":
+                continue
+        digest=sha(p)
+        matches=[w for w in wheels.get(p.name,[]) if w["sha256"]==digest]
+        check(matches,f"Unmatched Linux Qt wheel ELF: {rel}")
+        mapped.append({"path":rel.as_posix(),"sha256":digest,"wheel_matches":matches})
+    check(bool(mapped),"No Linux Qt ELF wheel matches")
+    from PySide6.QtCore import qVersion,QLibraryInfo
+    from PySide6.QtWebEngineCore import qWebEngineVersion,qWebEngineChromiumVersion
+    check(qVersion()=="6.12.0" and qWebEngineVersion()=="6.140.0" and qWebEngineChromiumVersion()=="140.0.7339.225","Unexpected Linux Qt build identity")
+    write_json(out/"QT_LINUX_WHEEL_COMPARISON.json",{"scope":"Exact Linux packaged ELF-to-wheel byte mapping; not independently reconstructed vendor upstream build provenance","qt":qVersion(),"qt_build":QLibraryInfo.build(),"webengine":qWebEngineVersion(),"chromium":qWebEngineChromiumVersion(),"matched":len(mapped),"unmatched":0,"files":mapped})
+    inventory_data = {"scope":"Initial Linux release notice inventory; aggregate Qt and historical Windows evidence are distinguished",
                       "distributions":rows,
                       "missing_license_texts":[x["name"] for x in rows if not x["license_files"]],
                       "unresolved_license_metadata":[x["name"] for x in rows if x["license"]=="NOASSERTION"],
-                      "linux_elf_source_mapping":"PENDING independent verification",
+                      "linux_elf_source_mapping":"Exact shipped ELF-to-wheel mapping recorded in QT_LINUX_WHEEL_COMPARISON.json; verified source archive version match; exact vendor build configuration not independently reconstructed",
                       "source_reference":"https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/tag/v0.1.1-source"}
     write_json(out/"LINUX_LICENSE_INVENTORY.json",inventory_data)
     return inventory_data
@@ -165,14 +213,15 @@ def prepare(runtime, out):
     out.mkdir(parents=True,exist_ok=False)
     runtime_gate(runtime)
     shutil.copyfile(ROOT/"LICENSE",runtime/"LICENSE")
-    for name in ("USER_GUIDE.md","SETTINGS_ALERTS.md","KNOWN_LIMITATIONS.md","SOURCE_ACCESS_MATRIX.md","THIRD_PARTY_NOTICES.md"):
-        shutil.copyfile(ROOT/"docs"/name,runtime/name)
-    shutil.copyfile(ROOT/"docs/LINUX_EDITION.md",runtime/"README.md")
+    # Linux-facing instructions replace Windows-specific user/notice copy.
+    shutil.copyfile(ROOT/"docs/LINUX_RELEASE_README.md",runtime/"README.md")
+    shutil.copyfile(ROOT/"docs/LINUX_THIRD_PARTY_NOTICES.md",runtime/"THIRD_PARTY_NOTICES.md")
+    shutil.copyfile(ROOT/"docs/LINUX_RELEASE_README.md",runtime/"USER_GUIDE.md")
     licenses = license_inventory(runtime)
     source = subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     manifest = {"source":source,"windows_source_tag":BASE,"windows_runtime":RUNTIME,
-                "platform":"Ubuntu 24.04 x86_64 engineering candidate","files":inventory(runtime),
-                "manifest_excludes_self":True,"public_release":"NOT APPROVED"}
+                "platform":"Ubuntu 24.04 x86_64 initial Linux release candidate","files":inventory(runtime),
+                "manifest_excludes_self":True,"public_release":"OWNER SCOPE APPROVED; EXACT PACKAGE VERIFICATION REQUIRED"}
     write_json(runtime/"MANIFEST.json",manifest)
     # Package-manager-owned application files; user archive is never included.
     stage = out/"deb-root"
@@ -272,7 +321,7 @@ def smoke(runtime,out,label):
         checks.append({"kind":kind,"image_sha256":sha(image),"counts":counts,"backend":"xcb"})
     write_json(out/"SMOKE.json",{"status":"PASS","scope":"Hosted Ubuntu Xvfb XCB offline launch/render/clean exit",
         "label":label,"version":version.strip(),"checks":checks,"live_media":"NOT RUN",
-        "linux_native_notifications":"NOT IMPLEMENTED","physical_desktop":"NOT RUN","independent_qa":"PENDING"})
+        "linux_native_notifications":"NOT EXERCISED BY THIS SNAPSHOT","physical_desktop":"NOT RUN","independent_qa":"PENDING"})
     print("Linux GUI smoke PASS",label,flush=True)
 
 if __name__=="__main__":

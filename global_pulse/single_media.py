@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLineEdit,
 )
 
-from .media_widget import _MediaTile
+from .media_widget import _MediaTile, _linux_live_source_only
 from .internet_radio import RadioPanel
 from .security import safe_url
 
@@ -224,12 +224,14 @@ class MediaPanel(QWidget):
         checked = str(item.get("last_verified", "Not checked")).replace("T", " ").replace("Z", " UTC")
         if item.get("playback") == "live_video":
             terms = link("Source terms", item.get("rights_url", ""))
-            self.camera_attribution.setText(f"{credit} · {terms}")
+            browser_only = _linux_live_source_only()
+            self.camera_attribution.setText(f"{credit} · {terms}" + (" · Open in browser" if browser_only else ""))
             review = str(item.get("provider_player_review", item.get("availability", "")))
             if item.get("owner_reported_windows_playback"):
                 review += "\n" + str(item["owner_reported_windows_playback"])
             self.camera_attribution.setToolTip(
                 f"Manual live camera · Reviewed {checked}\n"
+                + ("Linux: use Source in your browser; embedded video not offered.\n" if browser_only else "")
                 + review + "\n" + str(item.get("rights", ""))
             )
             return

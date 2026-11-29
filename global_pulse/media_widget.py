@@ -91,6 +91,12 @@ def media_identity(item):
     return ("url", url)
 
 
+def _linux_live_source_only():
+    # Initial Linux release does not offer unverified embedded live video.
+    # Source opens the reviewed original provider page in the default browser.
+    return sys.platform == "linux"
+
+
 class _MediaTile(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -152,6 +158,10 @@ class _MediaTile(QFrame):
             button.clicked.connect(action)
             button.setStyleSheet("font-size:10px;padding:2px 3px;")
             button.setAccessibleName(label + " selected media source")
+            if index == 0:
+                self.connect_button = button
+            elif index == 1:
+                self.source_button = button
             row.addWidget(button, 0, index)
         self.layout_.addLayout(row)
         self.selector.currentIndexChanged.connect(self._describe)
@@ -238,9 +248,14 @@ class _MediaTile(QFrame):
         if item.get("rights"):
             details.append(str(item["rights"]))
         description = " · ".join(details) or "Availability unverified · no recording"
+        browser_only = _linux_live_source_only() and item.get("playback") == "live_video"
+        self.connect_button.setEnabled(not browser_only)
+        self.source_button.setToolTip("Open the original provider page in your browser" if browser_only else "Open original source")
+        if browser_only:
+            description = "Live camera: open Source in your browser. Embedded video is unavailable on this Linux release. · " + description
         self.note.setText(description)
         self.note.setToolTip(description)
-        self.display.setText("ON DEMAND\nNot connected" if item else "No associated source")
+        self.display.setText("LIVE CAMERA\nOpen Source in your browser" if browser_only else ("ON DEMAND\nNot connected" if item else "No associated source"))
         self.display.setWordWrap(True)
         self.selector.setToolTip(str(item.get("title", item.get("name", "No associated media"))))
 
@@ -249,10 +264,19 @@ class _MediaTile(QFrame):
         if not _supported_media(item):
             self.note.setText("This media source is no longer supported.")
             return False
+        if self._shutting_down:
+            return False
+        if _linux_live_source_only() and item.get("playback") == "live_video":
+            from .camera_context import approved_camera
+            item = approved_camera(item)
+            if not item:
+                self.note.setText("Unreviewed live camera refused.")
+                return False
         try:
-            QDesktopServices.openUrl(QUrl(safe_url(item.get("url", item.get("original_url", "")))))
+            return QDesktopServices.openUrl(QUrl(safe_url(item.get("url", item.get("original_url", "")))))
         except ValueError as error:
             self.note.setText(str(error))
+            return False
 
     def user_stop(self):
         self.auto_camera_suspended=True
@@ -264,6 +288,10 @@ class _MediaTile(QFrame):
         if self._shutting_down or not item or (auto_consented and self.auto_camera_suspended):return False
         live = item.get('playback') == 'live_video'
         if auto_consented and (live or item.get('manual_only')):
+            return False
+        if live and _linux_live_source_only():
+            self.note.setText("Live video opens in your browser. Choose Source.")
+            self.note.setToolTip(self.note.text())
             return False
         if not auto_consented:self.auto_camera_suspended=False
         if self.camera and self.camera_id==item['id']:

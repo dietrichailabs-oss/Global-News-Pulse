@@ -73,6 +73,10 @@ def offline(monkeypatch):
     monkeypatch.setattr(QNetworkAccessManager, "get", forbidden)
     monkeypatch.setattr(QDesktopServices, "openUrl", forbidden)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    import global_pulse.media_widget as media_widget
+    # Exercise preserved development and Windows embedded lifecycle separately
+    # from the public Linux source-only policy tests below.
+    monkeypatch.setattr(media_widget, "_linux_live_source_only", lambda: False)
     import global_pulse.live_camera as live_camera
     import global_pulse.linux_live_camera as linux_live_camera
     import global_pulse.camera_snapshot as camera_snapshot
@@ -399,3 +403,31 @@ def test_reentrant_stop_during_player_start_does_not_claim_connection(panel,monk
     assert tile.watch() is False
     assert tile.camera is None and not FakeLiveCamera.instances[-1].active
     assert "Media stopped" in tile.note.text()
+
+@pytest.mark.parametrize("identifier", sorted(LIVE_IDS))
+def test_initial_linux_live_camera_source_only(panel, monkeypatch, identifier):
+    import global_pulse.media_widget as media_widget
+    monkeypatch.setattr(media_widget, "_linux_live_source_only", lambda: True)
+    opened=[]
+    monkeypatch.setattr(QDesktopServices,"openUrl",lambda url:opened.append(url.toString()) or True)
+    def forbidden(*args,**kwargs):
+        raise AssertionError("Source-only live camera tried embedded consent")
+    monkeypatch.setattr(QMessageBox,"question",forbidden)
+    tile=select_camera(panel,identifier)
+    assert not tile.connect_button.isEnabled()
+    assert "browser" in tile.display.text().lower()
+    assert not tile.watch() and not tile.connect_camera(auto_consented=True)
+    assert not opened and not FakeLiveCamera.instances
+    assert tile.open_original() is True
+    assert opened==[tile._current()["url"]]
+    assert not FakeLiveCamera.instances and tile.camera is None
+    tile.shutdown()
+    assert tile.open_original() is False and len(opened)==1
+
+def test_initial_linux_source_only_keeps_snapshot_connect(panel,monkeypatch):
+    import global_pulse.media_widget as media_widget
+    monkeypatch.setattr(media_widget,"_linux_live_source_only",lambda:True)
+    select_camera(panel,"bsyc-seacliff-live")
+    tile=select_camera(panel,snapshot_id())
+    assert tile.connect_button.isEnabled()
+    assert tile.watch() and isinstance(tile.camera,FakeSnapshot)
