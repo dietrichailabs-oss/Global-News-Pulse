@@ -1,4 +1,4 @@
-name: Independent corrected Linux live camera playback probe
+name: Independent corrected Linux package audit and playback diagnostics
 on:
   pull_request:
     branches: [eng/linux-0.1.1-live-cameras]
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 2674339aa632f23ce3e1fa2998f165b90e09267d
+          ref: 5327e00ecd9e817f897793ae3edab60cfefea669
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -24,20 +24,146 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 2674339aa632f23ce3e1fa2998f165b90e09267d
+          test "$(git rev-parse HEAD)" = 5327e00ecd9e817f897793ae3edab60cfefea669
           test "$(id -u)" != 0
           mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libegl1 libopengl0 libgl1 libglib2.0-0t64 libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libxcb-keysyms1 libxcb-icccm4 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 libdbus-1-3 libpulse0 libasound2t64 libnss3 libnspr4 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libdrm2 libgbm1 fonts-dejavu-core xdg-utils xvfb xauth dbus-x11 openbox xdotool wmctrl
           python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
           python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
+      - name: Independently retrieve exact corrected held package bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/qa-linux"
+          gh api repos/dietrichailabs-oss/Global-News-Pulse/actions/artifacts/15287849589/zip > original.zip
+          test "$(stat -c %s original.zip)" = 535679077
+          echo '60879593f5af18e9a276fc87cefad29e6b9136bf8a06719110261366ded12a52  original.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,pathlib,shutil,zipfile
+          root=pathlib.Path.cwd()
+          def get(z,base):
+              names=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==base]
+              assert len(names)==1,(base,names)
+              return names[0]
+          with zipfile.ZipFile("original.zip") as z:
+              assert len(z.namelist())==len(set(z.namelist()))
+              for name in ("MANIFEST.json","PACKAGE_RECEIPT.json","LINUX_LICENSE_INVENTORY.json"):
+                  (root/name).write_bytes(z.read(get(z,name)))
+              m=json.loads((root/"MANIFEST.json").read_bytes())
+              receipt=json.loads((root/"PACKAGE_RECEIPT.json").read_bytes())
+              assert m["source"]==receipt["source"]=="5327e00ecd9e817f897793ae3edab60cfefea669"
+              assert m["manifest_excludes_self"] is True and len(m["files"])==receipt["files"]
+              expected={"GlobalPulse-0.1.1-Linux-amd64-HELD.deb","GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz","SHA256SUMS.txt"}
+              assert len(receipt["assets"])==3 and {x["name"] for x in receipt["assets"]}==expected
+              for row in receipt["assets"]:
+                  name=row["name"]
+                  member=get(z,name)
+                  assert z.getinfo(member).file_size==row["bytes"]
+                  with z.open(member) as src,(root/name).open("xb") as dst:shutil.copyfileobj(src,dst)
+                  with (root/name).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==row["sha256"]
+                  print("QA corrected exact member PASS",name,row["bytes"],row["sha256"],flush=True)
+          PY
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Independent Debian and portable stream verification and notice audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/qa-linux"
+          python - <<'PY'
+          import hashlib,json,os,pathlib,stat,subprocess,tarfile
+          root=pathlib.Path.cwd()
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"qa-receipts"
+          raw=(root/"MANIFEST.json").read_bytes()
+          m=json.loads(raw)
+          expected={r["path"]:r for r in m["files"]}
+          assert len(expected)==len(m["files"])
+          assert len({x.casefold() for x in expected})==len(expected)
+          notices={}
+          elf={}
+          def scan(tf,prefix,label):
+              seen=set()
+              for t in tf:
+                  n=t.name.removeprefix("./").rstrip("/")
+                  if t.isdir(): continue
+                  if not n.startswith(prefix):
+                      if label=="deb":
+                          assert n in {"usr/bin/global-pulse","usr/share/applications/global-pulse.desktop","usr/share/icons/hicolor/256x256/apps/global-pulse.png","usr/share/doc/global-pulse/copyright"},n
+                          continue
+                      raise AssertionError(n)
+                  rel=n[len(prefix):]
+                  assert rel not in seen and ".." not in pathlib.PurePosixPath(rel).parts,rel
+                  seen.add(rel)
+                  if rel=="MANIFEST.json":
+                      assert tf.extractfile(t).read()==raw
+                      continue
+                  r=expected[rel]
+                  if t.issym():
+                      assert r["type"]=="symlink" and r["target"]==t.linkname,rel
+                      assert not pathlib.PurePosixPath(t.linkname).is_absolute(),rel
+                      continue
+                  assert t.isfile() and r["type"]=="file" and t.size==r["bytes"],rel
+                  assert t.mode&0o777==int(r["mode"],8),rel
+                  f=tf.extractfile(t)
+                  h=hashlib.sha256(); h1=hashlib.sha1()
+                  first=f.read(4);h.update(first);h1.update(first)
+                  iself=first==b"\x7fELF"
+                  small=rel=="LICENSE" or rel.startswith("licenses/")
+                  data=bytearray(first) if small else None
+                  for b in iter(lambda:f.read(1024*1024),b""):
+                      h.update(b);h1.update(b)
+                      if data is not None:data.extend(b)
+                  assert h.hexdigest()==r["sha256"],rel
+                  if label=="portable":
+                      if iself:elf[rel]={"sha256":h.hexdigest(),"sha1":h1.hexdigest()}
+                      if data is not None:notices[rel]=bytes(data)
+              assert seen==set(expected)|{"MANIFEST.json"},(label,len(seen))
+              print("INDEPENDENT_RUNTIME_PASS",label,len(seen)-1,flush=True)
+          p=subprocess.Popen(["dpkg-deb","--fsys-tarfile",str(root/"GlobalPulse-0.1.1-Linux-amd64-HELD.deb")],stdout=subprocess.PIPE)
+          with tarfile.open(fileobj=p.stdout,mode="r|") as t:scan(t,"opt/global-pulse/","deb")
+          assert p.wait()==0
+          with tarfile.open("GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz","r|gz") as t:scan(t,"GlobalPulse/","portable")
+          assert len(elf)>0
+          inv=json.loads((root/"LINUX_LICENSE_INVENTORY.json").read_bytes())
+          assert json.loads(notices["licenses/LINUX_LICENSE_INVENTORY.json"])==inv
+          original=pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          assert notices["LICENSE"]==(original/"LICENSE").read_bytes()
+          for n in ("Qt-LGPL-3.0-only.txt","Qt-GPL-3.0-only.txt","Chromium-140-BSD-LICENSE.txt","PDFium-BSD-Apache-LICENSE.txt"):
+              assert notices["licenses/qt-open-source/"+n]==(original/"packaging/licenses"/n).read_bytes(),n
+          rows=[r for r in inv["distributions"] if r["name"] in {"global-pulse","mock","sacremoses","pyside6","pyside6-addons","pyside6-essentials","pyside6-pdf","pyside6-webengine","shiboken6"}]
+          for r in rows:
+              assert all(n in notices for n in r["license_files"])
+              print("LICENSE_ROW",json.dumps(r,sort_keys=True),flush=True)
+          mapping=json.loads(notices["licenses/qt-open-source/corresponding-source/SOURCE_MAP.json"])
+          assert hashlib.sha256(notices["licenses/qt-open-source/corresponding-source/SOURCE-NOTICES.txt"]).hexdigest()==mapping["documents"]["SOURCE-NOTICES.txt"]["sha256"]
+          # Existing vendor SBOM is Windows evidence; test whether actual Linux ELF digests occur.
+          vendor_hashes=set()
+          for name,data in notices.items():
+              if name.endswith(".spdx.json"):
+                  obj=json.loads(data)
+                  for f in obj.get("files",[]):
+                      for c in f.get("checksums",[]):
+                          vendor_hashes.add(str(c.get("checksumValue","")).lower())
+          vendor_matches=[n for n,v in elf.items() if v["sha1"] in vendor_hashes or v["sha256"] in vendor_hashes]
+          report={"source":m["source"],"independent_package_payloads":"PASS","manifest_paths":len(expected),"elf_count":len(elf),"actual_notice_count":len(notices),"flagged_distributions":rows,"missing_license_texts":inv["missing_license_texts"],"unresolved_metadata":inv["unresolved_license_metadata"],"existing_vendor_sbom_elf_matches":vendor_matches,"linux_source_correspondence":"PENDING exact vendor Linux build/source relationship and Linux-specific replacement instructions"}
+          (out/"QA_INDEPENDENT_AUDIT.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("QA_INDEPENDENT_AUDIT",json.dumps(report,sort_keys=True),flush=True)
+          PY
+          dpkg-deb --info GlobalPulse-0.1.1-Linux-amd64-HELD.deb
+          dpkg-deb --control GlobalPulse-0.1.1-Linux-amd64-HELD.deb control
+          find control -maxdepth 1 -type f -printf '%f\n'
+          test ! -e control/preinst && test ! -e control/postinst && test ! -e control/prerm && test ! -e control/postrm
       - name: Corrected source actual original-page camera playback and retirement
         shell: bash
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/qa-receipts"
           cat > "$RUNNER_TEMP/qa-linux/desktop.py" <<'PY'
-          import hashlib,json,os,pathlib,sqlite3,subprocess,sys,time,traceback
+          import hashlib,json,os,pathlib,subprocess,sys,time
+          from collections import Counter
+          from urllib.parse import urlsplit
           from PySide6.QtCore import QCoreApplication,QEvent,QPoint,Qt,QTimer
           from PySide6.QtGui import QIcon
           from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton,QSystemTrayIcon,QLabel
@@ -46,7 +172,7 @@ jobs:
           from global_pulse.single_media import MediaPanel
           from global_pulse import linux_live_camera as camera_module
           out=pathlib.Path(sys.argv[1])
-          report={"scope":"Hosted X11, exact corrected source 2674339 plus hash-locked Qt; actual original BSYC page, not frozen package or physical hardware","camera":"NOT RUN"}
+          report={"scope":"Hosted X11, exact corrected source 5327e00 plus hash-locked Qt; actual original BSYC page, not frozen package or physical hardware","camera":"NOT RUN"}
           def save():
               (out/"QA_DESKTOP.json").write_text(json.dumps(report,indent=2)+"\n")
               print("QA_DESKTOP",json.dumps(report,sort_keys=True),flush=True)
@@ -62,6 +188,17 @@ jobs:
                   time.sleep(.04)
               return bool(check())
           camera_module._session_guard()
+          requests=Counter()
+          original_policy=camera_module.CameraPolicy.request_allowed
+          def observe(policy,value,**kw):
+              allowed=original_policy(policy,value,**kw)
+              try:
+                  host=urlsplit(value.removeprefix('blob:')).hostname or ''
+              except ValueError:host=''
+              host_label=host if host in policy.hosts else ('unreviewed:'+hashlib.sha256(host.encode()).hexdigest()[:12] if host else 'local-or-invalid')
+              requests[(host_label,bool(allowed),bool(kw.get('main')),bool(kw.get('frame')))]+=1
+              return allowed
+          camera_module.CameraPolicy.request_allowed=observe
           # Capture only exception class, source function and line; no provider URLs/tokens.
           camera_errors=[]; lifecycle=[]
           tracked={"start","stop","hideEvent","closeEvent","shutdown","connect_camera","watch","_describe","_populate","_tab_changed","_apply_camera","_filter_cameras","_refresh_camera_bank","_camera_status","_fail","_loaded","_renderer_failed","_session_guard","_make_browser"}
@@ -128,22 +265,31 @@ jobs:
                           cmd=pathlib.Path("/proc",str(pid),"cmdline").read_bytes().split(b"\0")
                           assert not any(v in {b"--no-sandbox",b"--disable-setuid-sandbox",b"--disable-web-security"} for v in cmd)
                       assert report["camera_private"]
-                      js="""JSON.stringify(Array.from(document.querySelectorAll('video')).map(v=>({w:v.videoWidth,h:v.videoHeight,t:v.currentTime,ready:v.readyState,paused:v.paused,error:!!v.error})))"""
+                      js="""JSON.stringify({videos:Array.from(document.querySelectorAll('video')).map(v=>({w:v.videoWidth,h:v.videoHeight,t:v.currentTime,ready:v.readyState,paused:v.paused,error:!!v.error})),iframeCount:document.querySelectorAll('iframe').length,ready:document.readyState,codec:['video/mp4; codecs="avc1.42E01E"','video/webm; codecs="vp9"','application/vnd.apple.mpegurl'].map(t=>document.createElement('video').canPlayType(t)),unavailable:/not available|unavailable|not allowed|access denied/i.test(document.body?.innerText||'')})"""
                       def samples():
-                          vals=[]
+                          vals={}; frames=[]; callbacks=[]
+                          def issue(key,run):
+                              def received(v):vals[key]=v
+                              callbacks.append(received)
+                              run(js,received)
                           def visit(f,key):
-                              if f.isValid():
-                                  f.runJavaScript(js,lambda v,k=key:vals.append((k,v)))
-                                  for i,child in enumerate(f.children()):visit(child,key+"."+str(i))
+                              if not f.isValid():return
+                              frames.append(f)
+                              issue(key,f.runJavaScript)
+                              for i,child in enumerate(f.children()):visit(child,key+"."+str(i))
+                          issue("page",page.runJavaScript)
                           visit(page.mainFrame(),"main")
-                          spin(3)
-                          rows={}
-                          for key,v in vals:
+                          spin(8,lambda:len(vals)==len(callbacks))
+                          rows={}; detail={}
+                          for key,v in vals.items():
+                              detail[key]={"callback_type":type(v).__name__}
                               if isinstance(v,str):
                                   try:
-                                      for i,item in enumerate(json.loads(v)):rows[key+"."+str(i)]=item
-                                  except (ValueError,TypeError):pass
-                          return rows
+                                      obj=json.loads(v)
+                                      detail[key].update({k:obj[k] for k in ("iframeCount","ready","codec","unavailable")})
+                                      for i,item in enumerate(obj["videos"]):rows[key+"."+str(i)]=item
+                                  except (ValueError,TypeError,KeyError):detail[key]["parse_failed"]=True
+                          return rows,{"frame_count":len(frames),"callbacks_expected":len(callbacks),"callbacks_received":len(vals),"details":detail}
                       # A normal click on an explicitly labelled Play control, if present
                       # in the original main document; do not invoke HTMLMediaElement.play().
                       coords=[]
@@ -156,8 +302,9 @@ jobs:
                               if 0<=x<view.width() and 0<=y<view.height():
                                   subprocess.run(["xdotool","mousemove",str(view.mapToGlobal(QPoint(int(x),int(y))).x()),str(view.mapToGlobal(QPoint(int(x),int(y))).y()),"click","1"],check=True,timeout=5)
                                   report["play_control_clicked"]=True
-                      first=samples();spin(4);second=samples()
+                      first,d1=samples();spin(6);second,d2=samples()
                       report["video_samples"]=[first,second]
+                      report["playback_measurement"]=[d1,d2]
                       moving=any(a["w"]>0 and a["h"]>0 and a["ready"]>=2 and not a["paused"] and not a["error"] and second[k]["w"]==a["w"] and second[k]["h"]==a["h"] and second[k]["ready"]>=2 and not second[k]["paused"] and not second[k]["error"] and second[k]["t"]>a["t"]+1 for k,a in first.items() if k in second)
                       report["camera"]="PASS: moving video clock on provider original page" if moving else "NOT VERIFIED: page opened but no advancing decoded video observed"
                       destroyed=[]
@@ -174,7 +321,9 @@ jobs:
           finally:
               sys.settrace(None)
               report["camera_lifecycle"]=lifecycle
-              if panel is not None:panel.close();spin(1)
+              report["request_counts"]=[{"host":h,"admitted":ok,"main":main,"frame":frame,"count":n} for (h,ok,main,frame),n in requests.items()]
+              camera_module.CameraPolicy.request_allowed=original_policy
+              if panel is not None:panel.shutdown();panel.close();spin(1)
               save()
           PY
           cat > "$RUNNER_TEMP/qa-linux/session.sh" <<'SH'
@@ -191,7 +340,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: GlobalPulse-QA-live-camera-2674339
+          name: GlobalPulse-QA-corrected-package-and-camera-5327e00
           path: |
             ${{ runner.temp }}/qa-receipts/*.json
             ${{ runner.temp }}/qa-receipts/*.log
