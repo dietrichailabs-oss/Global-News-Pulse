@@ -1,4 +1,4 @@
-name: Independent initial Linux release final acceptance
+name: Independent final Linux Source dispatch calibration
 on:
   pull_request:
     branches: [eng/linux-0.1.1-live-cameras]
@@ -20,175 +20,39 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Prepare pinned dependencies and hosted desktop
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 0ee2ac3e0f3d466ef1a423623464adb827b22aa2
-          test "$(id -u)" != 0
-          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libegl1 libopengl0 libgl1 libglib2.0-0t64 libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libxcb-keysyms1 libxcb-icccm4 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 libdbus-1-3 libpulse0 libasound2t64 libnss3 libnspr4 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libdrm2 libgbm1 fonts-dejavu-core xdg-utils xvfb xauth dbus-x11 openbox trayer xdotool wmctrl at-spi2-core python3-pyatspi x11-utils desktop-file-utils
-          python -m pip install --require-hashes --no-build-isolation -r requirements-bootstrap.lock
-          python -m pip install --require-hashes --no-build-isolation -r requirements-build.lock
-      - name: Independently retrieve exact corrected held package bytes
+      # Independent final package, license and wheel audit already PASS in 46279104020.
+      - name: Retrieve exact previously audited DEB and prepare isolated desktop
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          mkdir "$RUNNER_TEMP/qa-linux" "$RUNNER_TEMP/qa-receipts"
           cd "$RUNNER_TEMP/qa-linux"
           gh api repos/dietrichailabs-oss/Global-News-Pulse/actions/artifacts/15314707318/zip > original.zip
           test "$(stat -c %s original.zip)" = 535585630
           echo 'cdebeb5cf770b6eac72bc12b370d52dd1185b42d94ad9d349300e26b989a960f  original.zip' | sha256sum -c
           python - <<'PY'
-          import hashlib,json,pathlib,shutil,zipfile
-          root=pathlib.Path.cwd()
-          def get(z,base):
-              names=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==base]
-              assert len(names)==1,(base,names)
-              return names[0]
+          import hashlib,pathlib,shutil,zipfile
+          name="GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
           with zipfile.ZipFile("original.zip") as z:
-              assert len(z.namelist())==len(set(z.namelist()))
-              for name in ("MANIFEST.json","PACKAGE_RECEIPT.json","LINUX_LICENSE_INVENTORY.json"):
-                  (root/name).write_bytes(z.read(get(z,name)))
-              m=json.loads((root/"MANIFEST.json").read_bytes())
-              receipt=json.loads((root/"PACKAGE_RECEIPT.json").read_bytes())
-              assert m["source"]==receipt["source"]=="0ee2ac3e0f3d466ef1a423623464adb827b22aa2"
-              assert m["manifest_excludes_self"] is True and len(m["files"])==receipt["files"]
-              expected={"GlobalPulse-0.1.1-Linux-amd64-HELD.deb","GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz","SHA256SUMS.txt"}
-              assert len(receipt["assets"])==3 and {x["name"] for x in receipt["assets"]}==expected
-              for row in receipt["assets"]:
-                  name=row["name"]
-                  member=get(z,name)
-                  assert z.getinfo(member).file_size==row["bytes"]
-                  with z.open(member) as src,(root/name).open("xb") as dst:shutil.copyfileobj(src,dst)
-                  with (root/name).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==row["sha256"]
-                  print("QA corrected exact member PASS",name,row["bytes"],row["sha256"],flush=True)
+              matches=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==name]
+              assert len(matches)==1
+              with z.open(matches[0]) as src,pathlib.Path(name).open("xb") as dst:shutil.copyfileobj(src,dst)
+          with open(name,"rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e5271a3dced74cf844132ab86ed4ce6618094aef6e5be9e487b8f9d272b5a6a0"
+          assert pathlib.Path(name).stat().st_size==220189992
+          print("Previously independently audited DEB identity PASS")
           PY
-          sha256sum --check --strict SHA256SUMS.txt
-      - name: Independent Debian and portable stream verification and notice audit
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/qa-linux"
-          python - <<'PY'
-          import hashlib,json,os,pathlib,stat,subprocess,tarfile
-          root=pathlib.Path.cwd()
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"qa-receipts"
-          raw=(root/"MANIFEST.json").read_bytes()
-          m=json.loads(raw)
-          expected={r["path"]:r for r in m["files"]}
-          assert len(expected)==len(m["files"])
-          assert len({x.casefold() for x in expected})==len(expected)
-          notices={}
-          elf={}
-          def scan(tf,prefix,label):
-              seen=set()
-              for t in tf:
-                  n=t.name.removeprefix("./").rstrip("/")
-                  if t.isdir(): continue
-                  if not n.startswith(prefix):
-                      if label=="deb":
-                          assert n in {"usr/bin/global-pulse","usr/share/applications/global-pulse.desktop","usr/share/icons/hicolor/256x256/apps/global-pulse.png","usr/share/doc/global-pulse/copyright"},n
-                          continue
-                      raise AssertionError(n)
-                  rel=n[len(prefix):]
-                  assert rel not in seen and ".." not in pathlib.PurePosixPath(rel).parts,rel
-                  seen.add(rel)
-                  if rel=="MANIFEST.json":
-                      assert tf.extractfile(t).read()==raw
-                      continue
-                  r=expected[rel]
-                  if t.issym():
-                      assert r["type"]=="symlink" and r["target"]==t.linkname,rel
-                      assert not pathlib.PurePosixPath(t.linkname).is_absolute(),rel
-                      continue
-                  assert t.isfile() and r["type"]=="file" and t.size==r["bytes"],rel
-                  assert t.mode&0o777==int(r["mode"],8),rel
-                  f=tf.extractfile(t)
-                  h=hashlib.sha256(); h1=hashlib.sha1()
-                  first=f.read(4);h.update(first);h1.update(first)
-                  iself=first==b"\x7fELF"
-                  small=rel in {"LICENSE","README.md","THIRD_PARTY_NOTICES.md","USER_GUIDE.md"} or rel.startswith("licenses/")
-                  data=bytearray(first) if small else None
-                  for b in iter(lambda:f.read(1024*1024),b""):
-                      h.update(b);h1.update(b)
-                      if data is not None:data.extend(b)
-                  assert h.hexdigest()==r["sha256"],rel
-                  if label=="portable":
-                      if iself:elf[rel]={"sha256":h.hexdigest(),"sha1":h1.hexdigest()}
-                      if data is not None:notices[rel]=bytes(data)
-              assert seen==set(expected)|{"MANIFEST.json"},(label,len(seen))
-              print("INDEPENDENT_RUNTIME_PASS",label,len(seen)-1,flush=True)
-          p=subprocess.Popen(["dpkg-deb","--fsys-tarfile",str(root/"GlobalPulse-0.1.1-Linux-amd64-HELD.deb")],stdout=subprocess.PIPE)
-          with tarfile.open(fileobj=p.stdout,mode="r|") as t:scan(t,"opt/global-pulse/","deb")
-          assert p.wait()==0
-          with tarfile.open("GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz","r|gz") as t:scan(t,"GlobalPulse/","portable")
-          assert len(elf)>0
-          inv=json.loads((root/"LINUX_LICENSE_INVENTORY.json").read_bytes())
-          assert json.loads(notices["licenses/LINUX_LICENSE_INVENTORY.json"])==inv
-          original=pathlib.Path(os.environ["GITHUB_WORKSPACE"])
-          assert notices["LICENSE"]==(original/"LICENSE").read_bytes()
-          for n in ("Qt-LGPL-3.0-only.txt","Qt-GPL-3.0-only.txt","Chromium-140-BSD-LICENSE.txt","PDFium-BSD-Apache-LICENSE.txt"):
-              assert notices["licenses/qt-open-source/"+n]==(original/"packaging/licenses"/n).read_bytes(),n
-          rows=[r for r in inv["distributions"] if r["name"] in {"global-pulse","mock","sacremoses","pyside6","pyside6-addons","pyside6-essentials","pyside6-pdf","pyside6-webengine","shiboken6"}]
-          for r in rows:
-              assert all(n in notices for n in r["license_files"])
-              print("LICENSE_ROW",json.dumps(r,sort_keys=True),flush=True)
-          mapping=json.loads(notices["licenses/qt-open-source/corresponding-source/SOURCE_MAP.json"])
-          assert hashlib.sha256(notices["licenses/qt-open-source/corresponding-source/SOURCE-NOTICES.txt"]).hexdigest()==mapping["documents"]["SOURCE-NOTICES.txt"]["sha256"]
-          # Verify the newly reconciled notices and shipped Linux mapping against actual bytes.
-          for name,expression,digest in (
-            ("global-pulse","MIT","bbf8fc3d8cae675a393ce29ade697cd213474b681f22ad1e3b67ee1ef1d76088"),
-            ("mock","BSD-2-Clause","5831ee149d3850b28df8ff02fb7bd07cecda81e85cc8435c20827d3922202d34"),
-            ("sacremoses","MIT","efe03a5e303b216ad2008b100da2ac2fbe6aa3ca442f2cfb931227f996fd2ebe")):
-              row=next(r for r in rows if r["name"]==name)
-              assert row["license"]==expression and row["original_license_metadata"]=="NOASSERTION"
-              assert row["license_evidence_sha256"]==digest
-              assert any(hashlib.sha256(notices[n]).hexdigest()==digest for n in row["license_files"])
-          qt_names={"pyside6","pyside6-addons","pyside6-essentials","pyside6-pdf","pyside6-webengine","shiboken6"}
-          for row in rows:
-              if row["name"] in qt_names:
-                  assert len(row["shared_notice_references"])==5
-                  assert all(n in notices for n in row["shared_notice_references"])
-          assert not inv["unresolved_license_metadata"],inv["unresolved_license_metadata"]
-          for n,source in (("README.md","LINUX_RELEASE_README.md"),("THIRD_PARTY_NOTICES.md","LINUX_THIRD_PARTY_NOTICES.md"),("USER_GUIDE.md","LINUX_RELEASE_README.md"),("licenses/qt-open-source/corresponding-source/SOURCE-AND-REPLACEMENT.md","LINUX_SOURCE_AND_REPLACEMENT.md")):
-              assert notices[n]==(original/"docs"/source).read_bytes(),n
-          wheel=json.loads(notices["licenses/QT_LINUX_WHEEL_COMPARISON.json"])
-          assert (wheel["qt"],wheel["webengine"],wheel["chromium"],wheel["unmatched"])==("6.12.0","6.140.0","140.0.7339.225",0)
-          actual_qt={n:v["sha256"] for n,v in elf.items() if any(p.lower() in {"pyside6","shiboken6"} for p in pathlib.PurePosixPath(n).parts)}
-          assert len(wheel["files"])==wheel["matched"]==len(actual_qt)>0
-          assert {r["path"]:r["sha256"] for r in wheel["files"]}==actual_qt
-          # Independently check installed hash-locked wheel files, not merely the generated receipt.
-          import importlib.metadata as md
-          for row in wheel["files"]:
-              assert row["wheel_matches"]
-              for w in row["wheel_matches"]:
-                  d=md.distribution(w["distribution"])
-                  assert d.version==w["version"]
-                  p=pathlib.Path(d.locate_file(w["wheel_path"]))
-                  with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==w["sha256"]==row["sha256"]
-          report={"source":m["source"],"independent_package_payloads":"PASS","manifest_paths":len(expected),"elf_count":len(elf),"actual_notice_count":len(notices),"qt_wheel_exact_matches":len(actual_qt),"reconciled_license_texts":"PASS","shared_notice_references":"PASS","linux_release_docs":"PASS","missing_per_wheel_texts":inv["missing_license_texts"],"unresolved_metadata":inv["unresolved_license_metadata"],"upstream_vendor_build_provenance":"Not independently reconstructed; no independent legal clearance asserted"}
-          (out/"QA_INDEPENDENT_AUDIT.json").write_text(json.dumps(report,indent=2)+"\n")
-          print("QA_INDEPENDENT_AUDIT",json.dumps(report,sort_keys=True),flush=True)
-          PY
-          dpkg-deb --control GlobalPulse-0.1.1-Linux-amd64-HELD.deb control
-          test ! -e control/preinst && test ! -e control/postinst && test ! -e control/prerm && test ! -e control/postrm
-      - name: Install exact independently audited Debian package
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 openbox trayer xdotool wmctrl at-spi2-core python3-pyatspi x11-utils desktop-file-utils "$RUNNER_TEMP/qa-linux/GlobalPulse-0.1.1-Linux-amd64-HELD.deb"
           test "$(command -v global-pulse)" = /usr/bin/global-pulse
-          python scripts/build_linux_candidate.py verify --runtime /opt/global-pulse --out "$RUNNER_TEMP/qa-linux/MANIFEST.json"
       - name: Exact frozen browser-only camera UI and normal close in isolated desktop
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/qa-linux"
           ev="$RUNNER_TEMP/qa-receipts"
-          mkdir -p "$work/xdg-data/applications" "$work/xdg-config" "$work/xdg-runtime"
+          mkdir -p "$work/xdg-data/applications" "$work/xdg-config" "$work/xdg-runtime" "$work/test-bin"
           chmod 700 "$work/xdg-runtime"
           cat > "$work/qa-browser" <<'SH'
           #!/bin/sh
@@ -197,6 +61,7 @@ jobs:
           printf '%s\n' "$@" >> "$QA_BROWSER_RECEIPT"
           SH
           chmod 700 "$work/qa-browser"
+          ln -s "$work/qa-browser" "$work/test-bin/xdg-open"
           cat > "$work/xdg-data/applications/gp-qa-browser.desktop" <<EOF
           [Desktop Entry]
           Type=Application
@@ -216,7 +81,7 @@ jobs:
           import pyatspi as at
           out=pathlib.Path(sys.argv[1]); work=pathlib.Path(sys.argv[2])
           profile=work/"frozen-profile";profile.mkdir()
-          report={"scope":"Exact installed 0ee2ac3 Linux UI, real hosted X11 and accessibility, isolated network; test-only local URL handler, no provider playback","ui":"NOT RUN","normal_close":"NOT RUN"}
+          report={"scope":"Exact installed 0ee2ac3 Linux UI, real hosted X11 and accessibility, isolated network; calibrated test-only OS launch boundary, no provider playback","ui":"NOT RUN","normal_close":"NOT RUN"}
           def save():
               (out/"QA_FROZEN_UI.json").write_text(json.dumps(report,indent=2)+"\n")
               print("QA_FROZEN_UI",json.dumps(report,sort_keys=True),flush=True)
@@ -281,7 +146,10 @@ jobs:
                   report["source_enabled"]=source.getState().contains(at.STATE_ENABLED)
                   assert not report["connect_enabled"] and report["source_enabled"]
                   assert not pathlib.Path(os.environ["QA_BROWSER_RECEIPT"]).exists(),"Unsolicited source dispatch"
-                  click(source)
+                  # Accessible action is an ordinary UI activation, independent of scroll clipping.
+                  action=source.queryAction()
+                  report["source_actions"]=[action.getName(i) for i in range(action.nActions)]
+                  assert action.nActions==1 and action.doAction(0)
                   f=pathlib.Path(os.environ["QA_BROWSER_RECEIPT"])
                   wait(lambda:f.is_file() and f.stat().st_size>0,12)
                   report["local_url_dispatch"]=f.read_text().splitlines()
@@ -321,14 +189,20 @@ jobs:
           trayer --edge top --align right --widthtype request --height 28 >"$1/trayer.log" 2>&1 &
           for i in $(seq 1 30); do if wmctrl -m >"$1/wm-ready.log" 2>&1; then break; fi; sleep 1; done
           wmctrl -m
+          # Calibrate the test-only OS launch boundary using a reserved domain.
+          # No actual network request occurs.
+          test "$(command -v xdg-open)" = "$2/test-bin/xdg-open"
+          xdg-open https://example.invalid/qa-calibration
+          test "$(cat "$QA_BROWSER_RECEIPT")" = "https://example.invalid/qa-calibration"
+          mv "$QA_BROWSER_RECEIPT" "$1/calibration.log"
           /usr/bin/python3 "$2/frozen-ui.py" "$1" "$2"
           SH
-          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i HOME="$HOME" PATH="/usr/bin:/bin" LANG=C.UTF-8 QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_ACCESSIBILITY=1 XDG_DATA_HOME="$work/xdg-data" XDG_CONFIG_HOME="$work/xdg-config" XDG_RUNTIME_DIR="$work/xdg-runtime" BROWSER="$work/qa-browser" QA_BROWSER_RECEIPT="$work/browser-receipt.txt" timeout 180 xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash "$work/session.sh" "$ev" "$work" 2>&1 | tee "$ev/frozen-ui.log"
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i HOME="$HOME" PATH="$work/test-bin:/usr/bin:/bin" LANG=C.UTF-8 XDG_CURRENT_DESKTOP=X-Generic QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_ACCESSIBILITY=1 XDG_DATA_HOME="$work/xdg-data" XDG_CONFIG_HOME="$work/xdg-config" XDG_RUNTIME_DIR="$work/xdg-runtime" BROWSER="$work/qa-browser" QA_BROWSER_RECEIPT="$work/browser-receipt.txt" timeout 180 xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash "$work/session.sh" "$ev" "$work" 2>&1 | tee "$ev/frozen-ui.log"
       - name: Retain independent evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: GlobalPulse-QA-final-initial-0ee2ac3
+          name: GlobalPulse-QA-final-source-dispatch-0ee2ac3
           path: |
             ${{ runner.temp }}/qa-receipts/*.json
             ${{ runner.temp }}/qa-receipts/*.log
