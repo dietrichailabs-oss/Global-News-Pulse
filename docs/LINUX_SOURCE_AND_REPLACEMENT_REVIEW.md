@@ -51,6 +51,19 @@ This procedure is a proposed platform-specific method; an actual compatible repl
 
 Independent QA found aggregate Qt LGPL/GPL texts and WebEngine/PDF source notices present but empty per-distribution license-file arrays for pyside6, pyside6-addons, pyside6-essentials, pyside6-pdf, pyside6-webengine and shiboken6. Their wheel metadata reports LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only. Review the actual modules and aggregate notices against the chosen applicable license path; do not silently convert empty arrays to complete coverage.
 
-For global-pulse, mock 5.2.0 and sacremoses 0.2.0, the packaged inventory reports NOASSERTION even though it identifies actual license files. Review those texts and record the exact supported license expressions. The root MIT file covers original Global Pulse source; map assets retain distinct terms. Do not assign a license merely from the package name.
+Independent QA inspected actual installed license texts and exact wheel metadata in [hosted desktop continuation](https://github.com/dietrichailabs-oss/Global-News-Pulse/actions/runs/46204920043), [QA disposition](https://github.com/dietrichailabs-oss/Global-News-Pulse/issues/185#issuecomment-7247944848). The three NOASSERTION metadata flags have concrete notice evidence for Compliance review:
+
+| Component | Actual notice evidence | SHA-256 |
+|---|---|---|
+| Original Global Pulse 0.1.1 code | MIT | bbf8fc3d8cae675a393ce29ade697cd213474b681f22ad1e3b67ee1ef1d76088 |
+| Natural Earth geographic data | Separate public-domain data notice | 4d390c5da30e00bbff29add16ac2efbd6e51ab621a4d01b5233bf5f5f5ca470f |
+| mock 5.2.0 | BSD-2-Clause text | 5831ee149d3850b28df8ff02fb7bd07cecda81e85cc8435c20827d3922202d34 |
+| sacremoses 0.2.0 | MIT text | efe03a5e303b216ad2008b100da2ac2fbe6aa3ca442f2cfb931227f996fd2ebe |
+
+These identify actual texts, not a new license grant or rewritten historical inventory. Retain original notices. Correct final notice metadata after Compliance review without altering the existing runtime merely to rename the flags.
+
+### Linux build identity discrepancy
+
+QA observed Qt 6.12.0, WebEngine 6.140.0, Chromium **140.0.7339.225**, and Qt build string `Qt 6.12.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.5.0 20240719 (Red Hat 11.5.0-5))`. The Windows notice records Chromium 140.0.7339.264. No actual Linux ELF hash matched the existing vendor SPDX evidence, and the audited Linux wheels did not include a matching vendor SBOM. The Linux build/source relationship, including exact Chromium revision and patches/configuration, remains OPEN. Compare the actual source archive revision/version before claiming correspondence; an archive version match alone would not prove exact build provenance.
 
 Before distribution, reconcile each flag with exact notice evidence, provide the verified Linux source/build relationship and final Linux replacement guidance, resolve applicable media/provider scope and verify the final distributed package. No product rebuild has been performed for this review draft.
