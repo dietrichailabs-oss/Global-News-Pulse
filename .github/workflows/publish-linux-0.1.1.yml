@@ -1,0 +1,169 @@
+name: Publish exact QA-accepted Global Pulse Linux 0.1.1
+on:
+  push:
+    branches: [release-prep/v0.1.1-linux-initial]
+    paths: ['.github/workflows/publish-linux-0.1.1.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: globalpulse-linux-0.1.1-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'dietrichailabs-oss/Global-News-Pulse' && github.ref == 'refs/heads/release-prep/v0.1.1-linux-initial'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dietrichailabs-oss/Global-News-Pulse
+    steps:
+      - name: Verify completed QA gates, immutable package and existing public releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gp-publish" "$RUNNER_TEMP/gp-publication-evidence"
+          cd "$RUNNER_TEMP/gp-publish"
+          python3 - <<'PY'
+          import json,subprocess
+          def api(s):
+              return json.loads(subprocess.check_output(["gh","api","repos/dietrichailabs-oss/Global-News-Pulse/"+s],text=True))
+          for run,head in [(46272971159,"0ee2ac3e0f3d466ef1a423623464adb827b22aa2"),(46279981038,"ebd2d7d2c9c2258b4ea9b3ce140fd3f3d6a943c6")]:
+              r=api(f"actions/runs/{run}")
+              assert r["head_sha"]==head and r["status"]=="completed" and r["conclusion"]=="success"
+          a=api("actions/artifacts/15314707318")
+          assert not a["expired"] and a["size_in_bytes"]==535585630 and a["digest"]=="sha256:cdebeb5cf770b6eac72bc12b370d52dd1185b42d94ad9d349300e26b989a960f"
+          assert a["workflow_run"]["head_sha"]=="0ee2ac3e0f3d466ef1a423623464adb827b22aa2"
+          w=api("releases/461666439")
+          assert not w["draft"] and w["tag_name"]=="v0.1.1" and len(w["assets"])==1
+          assert w["assets"][0]["digest"]=="sha256:7934833da53c8772162612b76b79c6be676a726e1360f2b708f3db8f10f6f273"
+          assert api("releases/latest")["id"]==461666439
+          s=api("releases/461690106")
+          assert not s["draft"] and s["tag_name"]=="v0.1.1-source"
+          assert {x["name"]:x["digest"] for x in s["assets"]}=={
+              "qt-everywhere-src-6.12.0.zip":"sha256:a72e89c33726d742e67edf494abf7b625eaffc756673221c9823322ecd1a32d1",
+              "pyside-setup-everywhere-src-6.12.0.zip":"sha256:15b25c9e06f3acb8930c318192f3c20aee162f4b8d01bf4b4c60193c924cd847",
+              "qtwebengine-everywhere-src-6.140.0-rc.tar.xz":"sha256:61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621",
+              "SHA256SUMS.txt":"sha256:595847eecf2ec0e53e91dafbfa4e335ce9b4a00152435790d63b79e0b25510a1"}
+          for name,release in [("windows-before.json",w),("sources-before.json",s)]:
+              open(name,"w").write(json.dumps(release,sort_keys=True,indent=2))
+          existing=api("releases?per_page=100")
+          assert not any(x["tag_name"]=="v0.1.1-linux" for x in existing),"Linux release already exists; stop rather than overwrite"
+          print("Exact build/QA identities and existing Windows/source releases verified")
+          PY
+          gh api "repos/$GH_REPO/actions/artifacts/15314707318/zip" > original.zip
+          test "$(stat -c %s original.zip)" = 535585630
+          echo 'cdebeb5cf770b6eac72bc12b370d52dd1185b42d94ad9d349300e26b989a960f  original.zip' | sha256sum -c
+          python3 - <<'PY'
+          import hashlib,json,pathlib,shutil,zipfile
+          root=pathlib.Path(".")
+          pins={
+              "GlobalPulse-0.1.1-Linux-amd64-HELD.deb":("GlobalPulse-0.1.1-Linux-amd64.deb",220189992,"e5271a3dced74cf844132ab86ed4ce6618094aef6e5be9e487b8f9d272b5a6a0"),
+              "GlobalPulse-0.1.1-Linux-x86_64-Portable-HELD.tar.gz":("GlobalPulse-0.1.1-Linux-x86_64-Portable.tar.gz",315534343,"46da9f089f492fd82b7ba958cf0d01986f2f1cacb6a95e8604758f7bfeac2cac")}
+          with zipfile.ZipFile("original.zip") as z:
+              for old,(name,size,digest) in pins.items():
+                  members=[x for x in z.namelist() if pathlib.PurePosixPath(x).name==old]
+                  assert len(members)==1
+                  p=root/name
+                  with z.open(members[0]) as src,p.open("xb") as dst:shutil.copyfileobj(src,dst)
+                  with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==digest
+                  assert p.stat().st_size==size
+                  print("Exact approved package bytes",name,size,digest)
+              receipt=[x for x in z.namelist() if pathlib.PurePosixPath(x).name=="PACKAGE_RECEIPT.json"]
+              assert len(receipt)==1
+              r=json.loads(z.read(receipt[0]))
+              assert r["source"]=="0ee2ac3e0f3d466ef1a423623464adb827b22aa2" and r["files"]==2975
+              for old,(name,size,digest) in pins.items():
+                  assert any(a["name"]==old and a["bytes"]==size and a["sha256"]==digest for a in r["assets"])
+          pathlib.Path("SHA256SUMS.txt").write_text("".join(digest+"  "+name+"\n" for name,size,digest in pins.values()),encoding="utf-8")
+          PY
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Create separate Linux draft and verify uploaded bytes before publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gp-publish"
+          cat > notes.md <<'EOF'
+          # Global Pulse 0.1.1 — Linux
+          
+          Initial free, MIT-licensed Linux edition for Ubuntu 24.04 x86_64. The Windows edition remains unchanged at [v0.1.1](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/tag/v0.1.1).
+          
+          ## Download and install
+          
+          - **GlobalPulse-0.1.1-Linux-amd64.deb** — recommended installer for Ubuntu 24.04.
+          - **GlobalPulse-0.1.1-Linux-x86_64-Portable.tar.gz** — portable application; required system libraries still apply.
+          - **SHA256SUMS.txt** — verify downloads before installing.
+          
+          ```sh
+          sudo apt install ./GlobalPulse-0.1.1-Linux-amd64.deb
+          global-pulse
+          ```
+          
+          Run as an ordinary desktop user, not root. Back up your local archive before updating.
+          
+          ## Linux scope
+          
+          News monitoring, crisis map, local archive, source attribution, economic observations, briefs, reviewed snapshot cameras and radio/HAM use the cross-platform implementation. Desktop notifications are opt-in and depend on the desktop's tray support. Three live-video camera entries use **Source** to open the original provider page in your external browser. Embedded live-video playback is not offered on this Linux release; the external browser manages its own playback. Live provider availability, physical hardware, Wayland and other distributions are not fully validated.
+          
+          ## Verification and source
+          
+          Exact application commit: `0ee2ac3e0f3d466ef1a423623464adb827b22aa2`. Hosted Ubuntu build: 591 regression tests passed. Independent exact package audit: 2,975 manifest paths, 502 ELF files, 295 matching Qt wheel ELF identities, and reviewed Linux notices. Independent hosted frozen desktop tests verified the browser-only controls, explicit original URL dispatch to an offline test handler, exit code 0 and SQLite integrity. No claim of actual provider playback.
+          
+          [Build evidence](https://github.com/dietrichailabs-oss/Global-News-Pulse/actions/runs/46272971159) · [Independent package audit](https://github.com/dietrichailabs-oss/Global-News-Pulse/actions/runs/46279104020) · [Final Source dispatch](https://github.com/dietrichailabs-oss/Global-News-Pulse/actions/runs/46279981038)
+          
+          [Qt/PySide source archives and checksums](https://github.com/dietrichailabs-oss/Global-News-Pulse/releases/tag/v0.1.1-source) remain available at no charge. Linux notices and replacement instructions are included in the packages. Wheel byte identity and matching source version were verified; independent reconstruction of the vendor's exact upstream Linux build configuration was not performed. Publication follows the owner's approval of this limited Linux scope and reuse of common distribution evidence, not a new independent legal determination.
+          EOF
+          gh release create v0.1.1-linux --target 0ee2ac3e0f3d466ef1a423623464adb827b22aa2 --draft --latest=false --title "Global Pulse 0.1.1 — Linux" --notes-file notes.md GlobalPulse-0.1.1-Linux-amd64.deb GlobalPulse-0.1.1-Linux-x86_64-Portable.tar.gz SHA256SUMS.txt
+          gh api "repos/$GH_REPO/releases/tags/v0.1.1-linux" > draft.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          d=json.load(open("draft.json"))
+          assert d["draft"] and d["tag_name"]=="v0.1.1-linux"
+          expected={"GlobalPulse-0.1.1-Linux-amd64.deb","GlobalPulse-0.1.1-Linux-x86_64-Portable.tar.gz","SHA256SUMS.txt"}
+          assert {a["name"] for a in d["assets"]}==expected
+          for a in d["assets"]:
+              p=pathlib.Path(a["name"])
+              with p.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
+              assert a["state"]=="uploaded" and a["size"]==p.stat().st_size and a["digest"]=="sha256:"+digest
+          print("Draft upload byte identities verified")
+          PY
+          gh release edit v0.1.1-linux --draft=false --latest=false
+      - name: Verify public downloads and preserve Windows/source releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gp-publish"
+          mkdir public
+          cd public
+          for name in GlobalPulse-0.1.1-Linux-amd64.deb GlobalPulse-0.1.1-Linux-x86_64-Portable.tar.gz SHA256SUMS.txt; do
+            curl --disable --fail --location --silent --show-error --retry 1 --max-time 180 --proto '=https' --proto-redir '=https' --output "$name" "https://github.com/$GH_REPO/releases/download/v0.1.1-linux/$name"
+            cmp "$name" "../$name"
+          done
+          sha256sum --check --strict SHA256SUMS.txt
+          cd ..
+          gh api "repos/$GH_REPO/releases/tags/v0.1.1-linux" > "$RUNNER_TEMP/gp-publication-evidence/linux-release.json"
+          python3 - <<'PY'
+          import json,os,pathlib,subprocess
+          def api(s):return json.loads(subprocess.check_output(["gh","api","repos/dietrichailabs-oss/Global-News-Pulse/"+s],text=True))
+          for name,id in [("windows",461666439),("sources",461690106)]:
+              old=json.load(open(name+"-before.json"))
+              new=api(f"releases/{id}")
+              assert old["tag_name"]==new["tag_name"] and old["draft"]==new["draft"] and old["body"]==new["body"]
+              assert [(a["id"],a["name"],a["digest"]) for a in old["assets"]]==[(a["id"],a["name"],a["digest"]) for a in new["assets"]]
+          assert api("releases/latest")["id"]==461666439
+          tag=api("git/ref/tags/v0.1.1-linux")["object"]
+          assert tag["type"]=="commit" and tag["sha"]=="0ee2ac3e0f3d466ef1a423623464adb827b22aa2"
+          d=api("releases/tags/v0.1.1-linux")
+          assert not d["draft"] and not d["prerelease"]
+          result={"status":"PASS","release":d["html_url"],"release_id":d["id"],"source":tag["sha"],"public_downloads":"exact byte comparison PASS","windows_and_sources":"unchanged","latest":"v0.1.1"}
+          (pathlib.Path(os.environ["RUNNER_TEMP"])/"gp-publication-evidence/PUBLICATION.json").write_text(json.dumps(result,indent=2)+"\n")
+          print("LINUX_PUBLICATION",json.dumps(result))
+          PY
+      - name: Retain publication evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: GlobalPulse-Linux-0.1.1-publication-evidence
+          path: ${{ runner.temp }}/gp-publication-evidence/
+          if-no-files-found: warn
+          retention-days: 30
